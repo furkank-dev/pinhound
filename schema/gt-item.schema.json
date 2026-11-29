@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/furkank-dev/pinhound/schema/gt-item.schema.json",
+  "title": "GT item",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id", "olay", "kaynak", "rol", "kok", "satirlar", "ref_overrides", "olay_penceresi",
+    "beklenen", "kural", "erisilebilir", "uc_durum", "duyarlilik_analizine_girer",
+    "uzman_kaynagi_dogrulandi", "baglanti", "not"
+  ],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[BCD][0-9][a-e]?'?$"},
+    "olay": {"type": "string", "pattern": "^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$"},
+    "kaynak": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "rol": {"enum": ["capa", "olcum"]},
+    "kok": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "sha"],
+      "properties": {
+        "repo": {"$ref": "#/$defs/repo"},
+        "sha": {"$ref": "#/$defs/sha"}
+      }
+    },
+    "satirlar": {"type": "array", "items": {"$ref": "#/$defs/satir"}},
+    "ref_overrides": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[^@\\s]+/[^@\\s]+@[^@\\s]+$"},
+      "additionalProperties": {"$ref": "#/$defs/sha"}
+    },
+    "olay_penceresi": {
+      "type": "array",
+      "items": {"type": "string", "format": "date-time"},
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "beklenen": {"enum": ["Acik", "Guvenli"]},
+    "kural": {"enum": ["L1", "L2", "L3", "L4", null]},
+    "erisilebilir": {"type": "boolean"},
+    "uc_durum": {"enum": ["kosullu", "tasarim_geregi_yanlis_negatif", null]},
+    "duyarlilik_analizine_girer": {"type": "boolean"},
+    "uzman_kaynagi_dogrulandi": {"type": "boolean"},
+    "baglanti": {"type": "string", "pattern": "^https://github\\.com/"},
+    "not": {"type": "string"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"rol": {"const": "olcum"}}},
+      "then": {
+        "properties": {
+          "satirlar": {"minItems": 1},
+          "kural": {"enum": ["L1", "L2", "L3"]}
+        }
+      },
+      "else": {
+        "properties": {
+          "satirlar": {"maxItems": 0},
+          "duyarlilik_analizine_girer": {"const": false}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "satir": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dosya", "satir", "uses", "ref_tipi", "kural"],
+      "properties": {
+        "dosya": {"type": "string", "minLength": 1},
+        "satir": {"type": "integer", "minimum": 1},
+        "uses": {"type": "string", "pattern": "^[^@\\s]+/[^@\\s]+@[^@\\s]+$"},
+        "ref_tipi": {"enum": ["etiket", "sha"]},
+        "kural": {"enum": ["L1", "L2", "L3"]}
+      }
+    }
+  }
+}
