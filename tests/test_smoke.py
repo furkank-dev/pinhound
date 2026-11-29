@@ -1,5 +1,5 @@
 def test_import() -> None:
-    import actiongap
-    import actiongap.cli
+    import pinhound
+    import pinhound.cli
 
-    assert actiongap.__version__
+    assert pinhound.__version__

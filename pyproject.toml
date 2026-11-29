@@ -1,5 +1,5 @@
 [project]
-name = "actiongap"
+name = "pinhound"
 version = "0.0.1"
 description = "Check the trust chain of cross-repo reusable workflows"
 readme = "README.md"
@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
-actiongap = "actiongap.cli:main"
+pinhound = "pinhound.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -42,8 +42,8 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--strict-markers", "--cov=actiongap", "--cov-report=term-missing"]
+addopts = ["--strict-markers", "--cov=pinhound", "--cov-report=term-missing"]
 
 [tool.coverage.run]
 branch = true
-source = ["actiongap"]
+source = ["pinhound"]
