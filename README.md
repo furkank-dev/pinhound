@@ -2,12 +2,11 @@
 
 Sniffs out unpinned refs hiding behind pinned workflows.
 
-A tool to check the trust chain of GitHub Actions reusable workflows called from other repos.
-
+pinhound follows reusable workflows that are pinned to a SHA and checks what they call inside.
 Early work in progress, nothing works yet.
 
 ```
-actiongap scan owner/repo
+pinhound scan owner/repo
 ```
 
 License: MIT

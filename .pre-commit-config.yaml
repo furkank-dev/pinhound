@@ -1,4 +1,3 @@
-# Hook sürümleri commit SHA'sına sabit; yorumdaki etiket yalnız bilgi amaçlı.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
@@ -12,8 +11,8 @@ repos:
     hooks:
       - id: gitleaks
 
-  # mypy projenin kendi ortamında çalışır: sürüm uv.lock'ta sabit,
-  # bağımlılıkların tipleri ve [tool.mypy] ayarları aynen kullanılır.
+  # mirrors-mypy ayrı bir ortamda çalışıp projenin bağımlılıklarını görmüyor,
+  # o yüzden uv.lock'taki mypy kullanılıyor.
   - repo: local
     hooks:
       - id: mypy
