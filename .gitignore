@@ -9,3 +9,6 @@ venv/
 .pytest_cache/
 .coverage
 .DS_Store
+*.sqlite
+out/
+results/**/raw/
