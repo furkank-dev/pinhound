@@ -1,0 +1,10 @@
+name: ci
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  call-callee:
+    # Callee TAM SHA ile pinli (CY: actions.lock iceren callee). Caller "guvendeyim" diyor.
+    uses: furkank-dev/ag-rt-callee/.github/workflows/reusable.yml@a01c0df8cb89664b54841f8c4deb9aa1c5c90b00
+    secrets: inherit

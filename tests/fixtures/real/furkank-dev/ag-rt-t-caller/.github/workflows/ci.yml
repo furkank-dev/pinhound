@@ -1,0 +1,6 @@
+name: ci
+on: { workflow_dispatch: {} }
+jobs:
+  call-b:
+    uses: furkank-dev/ag-rt-t-b/.github/workflows/b.yml@095157a798d036117feb8d0745a1d5439781c91f
+    secrets: inherit

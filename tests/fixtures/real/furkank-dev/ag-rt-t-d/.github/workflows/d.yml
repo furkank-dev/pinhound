@@ -1,0 +1,13 @@
+name: d
+on:
+  workflow_call: {}
+jobs:
+  run-e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run inner (E) via mutable main
+        uses: furkank-dev/ag-rt-inner@main
+        env:
+          DUMMY_MARKER: ${{ secrets.DUMMY_MARKER }}
+          # inner action.yml SECRET env'ini okuyor; varlik kontrolu icin ayni secret bu adla da geciriliyor
+          SECRET: ${{ secrets.DUMMY_MARKER }}
