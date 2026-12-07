@@ -8,6 +8,8 @@ from typing import Self
 
 import httpx
 
+from pinhound.github.calllog import CallLog
+
 API = "https://api.github.com"
 
 
@@ -45,6 +47,7 @@ class Client:
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], float] = time.time,
+        log: CallLog | None = None,
     ) -> None:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -60,6 +63,7 @@ class Client:
         self._max_wait = max_wait
         self._sleep = sleep
         self._now = now
+        self.log = log or CallLog()
         # url -> (etag, last 200 response). A 304 does not count against the limit.
         self._etags: dict[str, tuple[str, httpx.Response]] = {}
 
@@ -77,11 +81,13 @@ class Client:
             try:
                 resp = self._http.get(path, headers=headers)
             except httpx.TransportError as e:
+                self.log.write("GET", path, "error", None)
                 if last:
                     raise ApiError(f"GET {path}: {e}") from e
                 self._sleep(2 ** (attempt - 1))
                 continue
 
+            self.log.write("GET", path, resp.status_code, resp.headers.get("X-RateLimit-Remaining"))
             if resp.status_code == 304 and cached:
                 return cached[1]
             if resp.status_code >= 500 or is_rate_limited(resp):

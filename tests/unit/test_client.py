@@ -3,13 +3,19 @@ from collections.abc import Callable
 import httpx
 import pytest
 
+from pinhound.github.calllog import CallLog
 from pinhound.github.client import ApiError, Client
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
 def make_client(handler: Handler, waits: list[float]) -> Client:
-    return Client(transport=httpx.MockTransport(handler), sleep=waits.append, now=lambda: 1000.0)
+    return Client(
+        transport=httpx.MockTransport(handler),
+        sleep=waits.append,
+        now=lambda: 1000.0,
+        log=CallLog(now=lambda: 1000.0),
+    )
 
 
 def test_client_has_no_write_methods() -> None:
@@ -82,3 +88,15 @@ def test_etag_turns_into_a_conditional_request() -> None:
     client.get("/x")
     assert client.get("/x").json() == {"n": 1}
     assert seen[1].headers["If-None-Match"] == '"v1"'
+
+
+def test_every_try_is_logged() -> None:
+    codes = iter([502, 200])
+    client = make_client(
+        lambda r: httpx.Response(next(codes), headers={"X-RateLimit-Remaining": "59"}), []
+    )
+    client.get("/repos/a/b")
+    assert client.log.lines == [
+        "1970-01-01T00:16:40Z GET /repos/a/b 502 59",
+        "1970-01-01T00:16:40Z GET /repos/a/b 200 59",
+    ]
