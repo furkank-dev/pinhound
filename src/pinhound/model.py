@@ -10,7 +10,7 @@ SCHEMA_VERSION = "1"
 RefKind = Literal["action", "reusable", "local_action", "local_reusable", "docker_uses"]
 RefType = Literal["sha40", "short_sha", "symbolic", "none"]
 ImageSource = Literal["job_container", "service", "docker_uses", "action_image", "dockerfile_from"]
-Verdict = Literal["Guvenli", "Acik", "Bilinmiyor"]
+Verdict = Literal["safe", "exposed", "unknown"]
 
 
 class _Model(BaseModel):
@@ -70,8 +70,7 @@ class Finding(_Model):
     target: str
     verdict: Verdict
     codes: list[str]
-    message_tr: str
-    message_en: str
+    message: str
     evidence: list[str]
 
 

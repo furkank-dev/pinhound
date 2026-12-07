@@ -12,9 +12,9 @@
         },
         "verdict": {
           "enum": [
-            "Guvenli",
-            "Acik",
-            "Bilinmiyor"
+            "safe",
+            "exposed",
+            "unknown"
           ],
           "title": "Verdict",
           "type": "string"
@@ -101,12 +101,8 @@
           "title": "Evidence",
           "type": "array"
         },
-        "message_en": {
-          "title": "Message En",
-          "type": "string"
-        },
-        "message_tr": {
-          "title": "Message Tr",
+        "message": {
+          "title": "Message",
           "type": "string"
         },
         "target": {
@@ -115,9 +111,9 @@
         },
         "verdict": {
           "enum": [
-            "Guvenli",
-            "Acik",
-            "Bilinmiyor"
+            "safe",
+            "exposed",
+            "unknown"
           ],
           "title": "Verdict",
           "type": "string"
@@ -127,8 +123,7 @@
         "target",
         "verdict",
         "codes",
-        "message_tr",
-        "message_en",
+        "message",
         "evidence"
       ],
       "title": "Finding",
