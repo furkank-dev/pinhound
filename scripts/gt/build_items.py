@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-# Kaya's decision: one reference per incident.
+# One reference per incident.
 KAYNAK = {
     "GHSA-qmg3-hpqr-gqvc": ["GitHub 2025a"],
     "GHSA-mrrh-fwg8-r2c3": ["GitHub 2025b"],
@@ -269,7 +269,7 @@ def build(rapor: Path, arsiv: Path, tsv: Path) -> list[dict[str, Any]]:
         uc_durum: str | None = None
 
         if r.id.startswith("B"):
-            # K.4 = a: B items are anchors, kept out of the measurement.
+            # B items are anchors, kept out of the measurement.
             rol = "capa"
             kural = "L4" if re.match(r"^v\d", ref_cell) else None
             beklenen = rapor_beklenen

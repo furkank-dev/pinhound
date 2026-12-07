@@ -1,6 +1,6 @@
 # Kilit dosyası biçimi (gh actions-lock)
 
-Bu depoda `gh actions-lock` v0.4.1 ile üretilen kilide bakarak yazıldı (H0.7). Kilit biçiminin sürümü `v0.0.3`.
+Bu depoda `gh actions-lock` v0.4.1 ile üretilen kilide bakarak yazıldı. Kilit biçiminin sürümü `v0.0.3`.
 
 ## Yol ve biçim
 
@@ -46,7 +46,7 @@ dependencies:
 
 Kilidin anahtarı iş akışında yazan ref olduğu için, satırda SHA bırakınca GitHub iş akışını başlatmıyor. Bu depodaki ilk CI koşusu `startup_failure` ile bitti (koşu 46274092093), hata da şuydu: `Invalid lockfile: ... The lockfile is missing actions/checkout@3d3c42e5…`. Aynı dosyalar için `--no-fix`, `--verify` ve `--verify-local` "geçerli" deyip 0 ile çıktı. Yani v0.4.1'de yerel kontrol ile çalıştırıcının kontrolü uyuşmuyor. Pinhound "kilit var ve geçerli" derken araca değil çalıştırıcının kuralına bakmalı.
 
-Araç git deposu olmayan, yalnız `.github/` içeren bir klasörde de çalışıyor. `GH_ACTIONS_LOCK_REPO_ROOT` verildiğinde de verilmediğinde de `--no-fix` sorunsuz çalıştı. Kilit `GH_ACTIONS_LOCK_REPO_ROOT` ile sıfırdan üretilince bu depodakiyle aynı çıktı. H10.4 için geçici klasörde `git init` gerekmiyor gibi görünüyor.
+Araç git deposu olmayan, yalnız `.github/` içeren bir klasörde de çalışıyor. `GH_ACTIONS_LOCK_REPO_ROOT` verildiğinde de verilmediğinde de `--no-fix` sorunsuz çalıştı. Kilit `GH_ACTIONS_LOCK_REPO_ROOT` ile sıfırdan üretilince bu depodakiyle aynı çıktı. Yani düzeltme sırasında geçici klasörde `git init` gerekmiyor gibi görünüyor.
 
 `--verify` düz metin olarak yalnız uyarıları ve "All 1 workflow valid" satırını basıyor. `--json` verilince `valid`, `findings` (her biri `category`, `severity`, `dependency`, `remediation` içeriyor) ve `workflows[].dependencies[]` (`nwo`, `ref`, `sha`, `hash_algo`, `direct`) alanları geliyor. JSON'daki `sha` alanında `sha1-` öneki yok.
 

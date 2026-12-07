@@ -1,4 +1,4 @@
-"""Data model shared by the parser, resolver and report (plan 3.4)."""
+"""Data model shared by the parser, resolver and report."""
 
 import json
 from typing import Any, Literal
@@ -94,7 +94,7 @@ class Report(_Model):
 
 
 def report_schema() -> str:
-    # Sorted keys keep the committed schema file stable between runs (D18).
+    # Sorted keys keep the committed schema file stable between runs.
     return json.dumps(Report.model_json_schema(), indent=2, sort_keys=True) + "\n"
 
 
