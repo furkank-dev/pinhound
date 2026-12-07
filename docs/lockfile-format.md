@@ -50,6 +50,40 @@ The tool also works in a folder that is not a git repo and only holds `.github/`
 
 In plain text, `--verify` only prints warnings and the line "All 1 workflow valid". With `--json` it gives `valid`, `findings` (each with `category`, `severity`, `dependency`, `remediation`) and `workflows[].dependencies[]` (`nwo`, `ref`, `sha`, `hash_algo`, `direct`). The `sha` field in the JSON has no `sha1-` prefix.
 
-## Missing
+## Transitive entries
 
-Both actions in this repo are JavaScript actions that do not call other actions. So this repo does not show how transitive entries and reusable workflow calls look in the lockfile. That part is still missing and will be read from the `ag-rt-callee` lockfile with GET only. The early experiments showed empty list entries like `b.yml: []`, which will be checked there too.
+To see them, a lockfile was generated with `gh actions-lock` v0.4.1 in a scratch folder for a workflow that uses a composite action, `re-actors/cache-python-deps@release/v1`, which itself uses `actions/cache@v6`:
+
+```yaml
+workflows:
+    '.github/workflows/ci.yml':
+        - 're-actors/cache-python-deps@release/v1'
+dependencies:
+    'actions/cache@v6':
+        ref: 'v6'
+        commit: 'sha1-55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
+        owner_id: 44036562
+        repo_id: 215566462
+    're-actors/cache-python-deps@release/v1':
+        ref: 'release/v1'
+        commit: 'sha1-cb5e4347cdcefa232fd1cc80cd4a0865d9d100da'
+        owner_id: 46427759
+        repo_id: 933805177
+        uses:
+            - 'actions/cache@v6'
+```
+
+The action called from inside the composite action gets its own entry under `dependencies`, and the composite action's entry lists it under `uses`. `workflows` only lists what the workflow file uses directly.
+
+## Reusable workflow calls
+
+Reusable workflow calls are not in the lockfile at all. The same scratch workflow had a job with `uses: furkank-dev/ag-rt-callee/.github/workflows/reusable.yml@main`, and the generated lockfile has no trace of it, neither under `workflows` nor under `dependencies`.
+
+The same shows up in a real lockfile. `furkank-dev/ag-rt-t-b` has one workflow whose only job calls `furkank-dev/ag-rt-t-d/.github/workflows/d.yml@main`, and its lockfile says:
+
+```yaml
+workflows:
+    '.github/workflows/b.yml': []
+```
+
+So a lockfile pins the actions a repo uses, but a reusable workflow it calls stays a moving ref unless the line itself has a full SHA. What runs inside that reusable workflow is only covered by the callee repo's own lockfile, if it has one. `furkank-dev/ag-rt-callee` does: its lockfile pins `furkank-dev/ag-rt-inner@main`, the action its reusable workflow uses.
