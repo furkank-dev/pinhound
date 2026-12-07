@@ -16,6 +16,8 @@ API = "https://api.github.com"
 class ApiError(Exception):
     """The request failed even after retrying, or the network was down."""
 
+    code = "B2"
+
     def __init__(self, message: str, *, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
