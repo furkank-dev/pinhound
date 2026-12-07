@@ -26,6 +26,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
+    "vcrpy>=9.4.2",
 ]
 
 [tool.ruff]
@@ -54,3 +55,7 @@ addopts = ["--strict-markers", "--cov=pinhound", "--cov-report=term-missing"]
 [tool.coverage.run]
 branch = true
 source = ["pinhound"]
+
+[[tool.mypy.overrides]]
+module = ["vcr", "vcr.*"]
+ignore_missing_imports = true
