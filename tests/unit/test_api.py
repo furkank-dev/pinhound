@@ -71,3 +71,21 @@ def test_big_file_comes_from_the_blobs_api() -> None:
     gh = make_github(httpx.MockTransport(handler))
     assert gh.get_file("o", "r", SHA, "big.yml") == "big"
     assert "/repos/o/r/git/blobs/b1" in gh.client.log.lines[-1]
+
+
+def test_list_workflows_keeps_only_yaml_files() -> None:
+    entries = [
+        {"name": "ci.yml", "path": ".github/workflows/ci.yml", "type": "file"},
+        {"name": "actions.lock", "path": ".github/workflows/actions.lock", "type": "file"},
+        {"name": "b.yaml", "path": ".github/workflows/b.yaml", "type": "file"},
+    ]
+    gh = make_github(httpx.MockTransport(lambda r: httpx.Response(200, json=entries)))
+    paths = [".github/workflows/b.yaml", ".github/workflows/ci.yml"]
+    assert gh.list_workflows("o", "r", SHA) == paths
+    assert gh.list_workflows("o", "r", SHA) == paths
+    assert gh.client.log.lines[-1].split()[3] == "cache"
+
+
+def test_repo_without_workflows_folder() -> None:
+    gh = make_github(httpx.MockTransport(lambda r: httpx.Response(404)))
+    assert gh.list_workflows("o", "r", SHA) == []

@@ -1,6 +1,7 @@
 """Ref and file lookups on top of the client and the cache."""
 
 import base64
+import json
 from typing import Any
 from urllib.parse import quote
 
@@ -79,3 +80,27 @@ class GitHub:
         if resp.status_code != 200:
             raise ApiError(f"GET {url}: {resp.status_code}", status=resp.status_code)
         return resp.json()
+
+    def list_workflows(self, owner: str, repo: str, sha: str) -> list[str]:
+        """Return the paths of the workflow files in .github/workflows at a commit."""
+        folder = ".github/workflows"
+        url = f"/repos/{owner}/{repo}/contents/{folder}?ref={sha}"
+        # The trailing slash keeps the listing apart from a file with the same path.
+        cached = self.cache.get_file(owner, repo, sha, folder + "/")
+        if cached is not None:
+            self.client.log.cached(url)
+            return json.loads(cached)  # type: ignore[no-any-return]
+
+        try:
+            entries = self._json(url)
+        except Inaccessible:
+            entries = []
+        if not isinstance(entries, list):
+            raise Inaccessible(f"{owner}/{repo}@{sha}:{folder}: not a folder")
+        paths = sorted(
+            e["path"]
+            for e in entries
+            if e.get("type") == "file" and e["name"].endswith((".yml", ".yaml"))
+        )
+        self.cache.put_file(owner, repo, sha, folder + "/", json.dumps(paths).encode())
+        return paths
