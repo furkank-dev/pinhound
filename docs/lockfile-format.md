@@ -1,10 +1,10 @@
-# Kilit dosyası biçimi (gh actions-lock)
+# Lockfile format (gh actions-lock)
 
-Bu depoda `gh actions-lock` v0.4.1 ile üretilen kilide bakarak yazıldı. Kilit biçiminin sürümü `v0.0.3`.
+Written from the lockfile that `gh actions-lock` v0.4.1 generated for this repo. The lockfile format version is `v0.0.3`.
 
-## Yol ve biçim
+## Path and format
 
-Kilit her depoda tek dosya: `.github/workflows/actions.lock`. İçi YAML. İlk üç satır "elle düzenleme" uyarısı veren yorum, sonra üç anahtar geliyor: `version`, `workflows` ve `dependencies`.
+Each repo has one lockfile: `.github/workflows/actions.lock`. It is YAML. The first three lines are a comment saying not to edit it by hand, then come three keys: `version`, `workflows` and `dependencies`.
 
 ```yaml
 version: 'v0.0.3'
@@ -25,31 +25,31 @@ dependencies:
         repo_id: 846733598
 ```
 
-## Alanlar
+## Fields
 
-`workflows` her iş akışı dosyasının depo köküne göre yolunu, o dosyanın doğrudan kullandığı `owner/repo@ref` listesine bağlıyor.
+`workflows` maps each workflow file, by its path from the repo root, to the list of `owner/repo@ref` values that file uses directly.
 
-`dependencies` altındaki anahtar `owner/repo@ref` biçiminde ve iş akışında yazan ref'in aynısı. Alanlar şunlar:
+Each key under `dependencies` is `owner/repo@ref`, with the ref exactly as written in the workflow. The fields are:
 
-| Alan | Örnek | Anlamı |
+| Field | Example | Meaning |
 |---|---|---|
-| `ref` | `v7.0.1` | İş akışında yazan etiket ya da dal |
-| `commit` | `sha1-3d3c…` | Kilitlendiği commit. Başında hash algoritması var, Pinhound okurken bunu ayıklamalı. |
-| `owner_id` | `44036562` | Sahibin GitHub'daki sayısal kimliği |
-| `repo_id` | `197814629` | Deponun sayısal kimliği |
+| `ref` | `v7.0.1` | The tag or branch written in the workflow |
+| `commit` | `sha1-3d3c…` | The locked commit. It starts with the hash algorithm, which Pinhound has to strip when reading. |
+| `owner_id` | `44036562` | The owner's numeric GitHub id |
+| `repo_id` | `197814629` | The repo's numeric id |
 
-`owner_id` ile `repo_id`'nin neden tutulduğunu henüz doğrulamadım. Ad değişse de depoyu tanımak için olduğunu tahmin ediyorum.
+I have not confirmed why `owner_id` and `repo_id` are stored. My guess is that they identify the repo even after a rename.
 
-## Gözlemler
+## Observations
 
-`gh actions-lock` düzeltme kipinde çalışınca `uses:` satırındaki SHA'yı etikete çeviriyor (`@3d3c… # v7.0.1` yerine `@v7.0.1` yazıyor). SHA yalnız kilitte kalıyor.
+When `gh actions-lock` runs in fix mode, it turns the SHA in the `uses:` line into the tag (it writes `@v7.0.1` instead of `@3d3c… # v7.0.1`). The SHA stays only in the lockfile.
 
-Kilidin anahtarı iş akışında yazan ref olduğu için, satırda SHA bırakınca GitHub iş akışını başlatmıyor. Bu depodaki ilk CI koşusu `startup_failure` ile bitti (koşu 46274092093), hata da şuydu: `Invalid lockfile: ... The lockfile is missing actions/checkout@3d3c42e5…`. Aynı dosyalar için `--no-fix`, `--verify` ve `--verify-local` "geçerli" deyip 0 ile çıktı. Yani v0.4.1'de yerel kontrol ile çalıştırıcının kontrolü uyuşmuyor. Pinhound "kilit var ve geçerli" derken araca değil çalıştırıcının kuralına bakmalı.
+The lockfile is keyed by the ref written in the workflow, so leaving a SHA in the line stops GitHub from starting the workflow. The first CI run in this repo ended with `startup_failure` (run 46274092093) and this error: `Invalid lockfile: ... The lockfile is missing actions/checkout@3d3c42e5…`. For the same files, `--no-fix`, `--verify` and `--verify-local` all said "valid" and exited with 0. So in v0.4.1 the local check and the runner's check do not agree. When Pinhound says "a lockfile exists and is valid", it should follow the runner's rule, not the tool's.
 
-Araç git deposu olmayan, yalnız `.github/` içeren bir klasörde de çalışıyor. `GH_ACTIONS_LOCK_REPO_ROOT` verildiğinde de verilmediğinde de `--no-fix` sorunsuz çalıştı. Kilit `GH_ACTIONS_LOCK_REPO_ROOT` ile sıfırdan üretilince bu depodakiyle aynı çıktı. Yani düzeltme sırasında geçici klasörde `git init` gerekmiyor gibi görünüyor.
+The tool also works in a folder that is not a git repo and only holds `.github/`. `--no-fix` worked both with and without `GH_ACTIONS_LOCK_REPO_ROOT`. A lockfile generated from scratch with `GH_ACTIONS_LOCK_REPO_ROOT` matched the one in this repo. So a fix in a temporary folder does not seem to need `git init`.
 
-`--verify` düz metin olarak yalnız uyarıları ve "All 1 workflow valid" satırını basıyor. `--json` verilince `valid`, `findings` (her biri `category`, `severity`, `dependency`, `remediation` içeriyor) ve `workflows[].dependencies[]` (`nwo`, `ref`, `sha`, `hash_algo`, `direct`) alanları geliyor. JSON'daki `sha` alanında `sha1-` öneki yok.
+In plain text, `--verify` only prints warnings and the line "All 1 workflow valid". With `--json` it gives `valid`, `findings` (each with `category`, `severity`, `dependency`, `remediation`) and `workflows[].dependencies[]` (`nwo`, `ref`, `sha`, `hash_algo`, `direct`). The `sha` field in the JSON has no `sha1-` prefix.
 
-## Eksikler
+## Missing
 
-Bu depodaki iki action da JavaScript action ve kendi içlerinde başka action çağırmıyor. Bu yüzden geçişli kayıtların ve reusable workflow çağrılarının kilitte nasıl göründüğünü burada göremedim. Bu kısım eksik, `ag-rt-callee` kilidinden yalnız GET ile okunacak. Ön çalışmada `b.yml: []` gibi boş liste kayıtları görülmüştü, o da orada doğrulanacak.
+Both actions in this repo are JavaScript actions that do not call other actions. So this repo does not show how transitive entries and reusable workflow calls look in the lockfile. That part is still missing and will be read from the `ag-rt-callee` lockfile with GET only. The early experiments showed empty list entries like `b.yml: []`, which will be checked there too.
