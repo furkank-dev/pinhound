@@ -26,13 +26,14 @@ def test_ref_expires_after_ttl() -> None:
 
 
 def test_cli_stats_and_clear(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    path = tmp_path / "c.sqlite"
+    path = tmp_path / "cache.sqlite"
     cache = Cache(path)
     cache.put_file("o", "r", SHA, "a.yml", b"x")
     cache.close()
 
-    assert main(["--cache", str(path), "cache", "stats"]) == 0
+    args = ["--cache-dir", str(tmp_path)]
+    assert main(["cache", "stats", *args]) == 0
     assert "files: 1" in capsys.readouterr().out
-    main(["--cache", str(path), "cache", "clear"])
-    main(["--cache", str(path), "cache", "stats"])
+    main(["cache", "clear", *args])
+    main(["cache", "stats", *args])
     assert "files: 0" in capsys.readouterr().out

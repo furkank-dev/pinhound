@@ -3,12 +3,15 @@
 To record again: delete tests/cassettes/<name>.yaml and run with PINHOUND_RECORD=1.
 """
 
+import json
 import os
 from pathlib import Path
 from typing import Any
 
+import pytest
 import vcr
 
+from pinhound.cli import main
 from pinhound.github.api import GitHub
 from pinhound.github.cache import Cache
 from pinhound.github.client import Client, token_from_env
@@ -61,3 +64,30 @@ def test_cassettes_hold_no_credentials() -> None:
         text = cassette.read_text().lower()
         for word in ("authorization", "github_pat_", "ghp_", "gho_", "cookie", "email"):
             assert word not in text, f"{word} in {cassette.name}"
+
+
+def run_cli(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    with recorder.use_cassette("scan-ag-rt-caller.yaml"):
+        code = main([*args, "--no-cache"])
+    return code, capsys.readouterr().out
+
+
+def test_scan_reports_the_hidden_ref(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run_cli(["scan", "furkank-dev/ag-rt-caller"], capsys)
+    assert code == 1
+    assert "hidden-unpinned  furkank-dev/ag-rt-inner@main" in out
+    assert "--> furkank-dev/ag-rt-callee@a01c0df:.github/workflows/reusable.yml:14" in out
+    assert "1 workflow, 0 unpinned, 1 hidden-unpinned" in out
+
+
+def test_scan_json(capsys: pytest.CaptureFixture[str]) -> None:
+    _, out = run_cli(["scan", "furkank-dev/ag-rt-caller", "--format", "json"], capsys)
+    (result,) = json.loads(out)["results"]
+    assert result["workflow"] == ".github/workflows/ci.yml"
+    assert [f["rule"] for f in result["findings"]] == ["hidden-unpinned"]
+
+
+def test_graph_tree(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run_cli(["graph", "furkank-dev/ag-rt-caller"], capsys)
+    assert code == 0
+    assert "    └── 14: furkank-dev/ag-rt-inner@main  moving -> a1d9456" in out
