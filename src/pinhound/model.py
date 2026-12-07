@@ -1,0 +1,102 @@
+"""Data model shared by the parser, resolver and report (plan 3.4)."""
+
+import json
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+SCHEMA_VERSION = "1"
+
+RefKind = Literal["action", "reusable", "local_action", "local_reusable", "docker_uses"]
+RefType = Literal["sha40", "short_sha", "symbolic", "none"]
+ImageSource = Literal["job_container", "service", "docker_uses", "action_image", "dockerfile_from"]
+Verdict = Literal["Guvenli", "Acik", "Bilinmiyor"]
+
+
+class _Model(BaseModel):
+    # Fail on a misspelled field name instead of quietly keeping it.
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Ref(_Model):
+    raw: str
+    kind: RefKind
+    owner: str | None = None
+    repo: str | None = None
+    path: str | None = None
+    ref: str | None = None
+    ref_type: RefType = "none"
+    file: str
+    line: int
+
+
+class ImageRef(_Model):
+    raw: str
+    registry: str | None = None
+    name: str
+    tag: str | None = None
+    digest: str | None = None
+    source: ImageSource
+    dynamic: bool = False
+    file: str
+    line: int
+
+
+class Node(_Model):
+    id: str
+    kind: Literal["workflow", "reusable", "composite", "node", "docker", "image"]
+    repo: str | None = None
+    sha: str | None = None
+    path: str | None = None
+    lock: Literal["present", "absent", "unreadable", "n/a"] = "n/a"
+    status: Literal["ok", "inaccessible", "api_error", "parse_error", "limit"] = "ok"
+
+
+class Edge(_Model):
+    src: str
+    dst: str
+    ref: Ref
+    boundary: bool
+    resolved_sha: str | None = None
+    lock_owner: str | None = None
+
+
+class Graph(_Model):
+    nodes: list[Node] = []
+    edges: list[Edge] = []
+
+
+class Finding(_Model):
+    target: str
+    verdict: Verdict
+    codes: list[str]
+    message_tr: str
+    message_en: str
+    evidence: list[str]
+
+
+class ChainVerdict(_Model):
+    path: list[str]
+    verdict: Verdict
+    weakest: str
+
+
+class Report(_Model):
+    schema_version: str = SCHEMA_VERSION
+    tool_version: str
+    generated_at: str
+    target: str
+    settings: dict[str, Any] = {}
+    graph: Graph = Graph()
+    findings: list[Finding] = []
+    chains: list[ChainVerdict] = []
+    summary: dict[str, Any] = {}
+
+
+def report_schema() -> str:
+    # Sorted keys keep the committed schema file stable between runs (D18).
+    return json.dumps(Report.model_json_schema(), indent=2, sort_keys=True) + "\n"
+
+
+if __name__ == "__main__":
+    print(report_schema(), end="")

@@ -1,0 +1,404 @@
+{
+  "$defs": {
+    "ChainVerdict": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Path",
+          "type": "array"
+        },
+        "verdict": {
+          "enum": [
+            "Guvenli",
+            "Acik",
+            "Bilinmiyor"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "weakest": {
+          "title": "Weakest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "verdict",
+        "weakest"
+      ],
+      "title": "ChainVerdict",
+      "type": "object"
+    },
+    "Edge": {
+      "additionalProperties": false,
+      "properties": {
+        "boundary": {
+          "title": "Boundary",
+          "type": "boolean"
+        },
+        "dst": {
+          "title": "Dst",
+          "type": "string"
+        },
+        "lock_owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lock Owner"
+        },
+        "ref": {
+          "$ref": "#/$defs/Ref"
+        },
+        "resolved_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Sha"
+        },
+        "src": {
+          "title": "Src",
+          "type": "string"
+        }
+      },
+      "required": [
+        "src",
+        "dst",
+        "ref",
+        "boundary"
+      ],
+      "title": "Edge",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Codes",
+          "type": "array"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "message_en": {
+          "title": "Message En",
+          "type": "string"
+        },
+        "message_tr": {
+          "title": "Message Tr",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "Guvenli",
+            "Acik",
+            "Bilinmiyor"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "verdict",
+        "codes",
+        "message_tr",
+        "message_en",
+        "evidence"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "Graph": {
+      "additionalProperties": false,
+      "properties": {
+        "edges": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Edge"
+          },
+          "title": "Edges",
+          "type": "array"
+        },
+        "nodes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "title": "Nodes",
+          "type": "array"
+        }
+      },
+      "title": "Graph",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "reusable",
+            "composite",
+            "node",
+            "docker",
+            "image"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lock": {
+          "default": "n/a",
+          "enum": [
+            "present",
+            "absent",
+            "unreadable",
+            "n/a"
+          ],
+          "title": "Lock",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
+        },
+        "sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sha"
+        },
+        "status": {
+          "default": "ok",
+          "enum": [
+            "ok",
+            "inaccessible",
+            "api_error",
+            "parse_error",
+            "limit"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "Node",
+      "type": "object"
+    },
+    "Ref": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "action",
+            "reusable",
+            "local_action",
+            "local_reusable",
+            "docker_uses"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "raw": {
+          "title": "Raw",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "ref_type": {
+          "default": "none",
+          "enum": [
+            "sha40",
+            "short_sha",
+            "symbolic",
+            "none"
+          ],
+          "title": "Ref Type",
+          "type": "string"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
+        }
+      },
+      "required": [
+        "raw",
+        "kind",
+        "file",
+        "line"
+      ],
+      "title": "Ref",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "chains": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ChainVerdict"
+      },
+      "title": "Chains",
+      "type": "array"
+    },
+    "findings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "graph": {
+      "$ref": "#/$defs/Graph",
+      "default": {
+        "edges": [],
+        "nodes": []
+      }
+    },
+    "schema_version": {
+      "default": "1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "settings": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Settings",
+      "type": "object"
+    },
+    "summary": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Summary",
+      "type": "object"
+    },
+    "target": {
+      "title": "Target",
+      "type": "string"
+    },
+    "tool_version": {
+      "title": "Tool Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "tool_version",
+    "generated_at",
+    "target"
+  ],
+  "title": "Report",
+  "type": "object"
+}
