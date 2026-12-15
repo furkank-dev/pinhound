@@ -87,3 +87,15 @@ workflows:
 ```
 
 So a lockfile pins the actions a repo uses, but a reusable workflow it calls stays a moving ref unless the line itself has a full SHA. What runs inside that reusable workflow is only covered by the callee repo's own lockfile, if it has one. `furkank-dev/ag-rt-callee` does: its lockfile pins `furkank-dev/ag-rt-inner@main`, the action its reusable workflow uses.
+
+## How pinhound reads it
+
+`src/pinhound/lockfile/reader.py` is the only code that knows this format. It was checked against the JSON schemas in [github/actions-lockfile](https://github.com/github/actions-lockfile), which also hold the format's own parser.
+
+- Versions `v0.0.2` and `v0.0.3` are read. They differ only in the optional `hostname` field. `v0.0.1` keyed entries another way and is not read.
+- A key is `owner/repo@ref`. Owner and repo are compared without case, the ref with case, as the runner does. A sub-action path is not part of the key: `actions/cache/save@v4` is looked up as `actions/cache@v4`.
+- `commit` must be `sha1-` and 40 hex characters. The prefix is dropped when reading.
+- An entry with a `hostname` other than `github.com` is skipped, since only github.com repos are scanned.
+- A file with an unknown version, an unknown field, a missing required field or a key that is not `owner/repo@ref` is not used at all. Using part of a file could call a moving ref locked when it is not, so the ref is judged by its SHA alone instead.
+
+A dependency counts as covered when its key is in `dependencies`. The `workflows` lists are read but not used for that yet: the runner's error message names only the missing dependency key, and whether it also checks the per-workflow list is still to be tested.
