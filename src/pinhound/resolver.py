@@ -53,6 +53,8 @@ class _Target:
     ref: str
     path: str | None
     reusable: bool
+    # A "./x" action: read from the root repo as a stand-in for the job's workspace.
+    workspace: bool = False
 
 
 @dataclass
@@ -140,7 +142,8 @@ class _Walk:
             # docker:// is added as an image from Found.images.
             return None
         owner, _, repo = (where.repo or "").partition("/")
-        return _Target(owner, repo, where.sha or "", uses.path, reusable)
+        workspace = uses.kind == "local_action"
+        return _Target(owner, repo, where.sha or "", uses.path, reusable, workspace)
 
     def _visit(self, target: _Target, depth: int) -> tuple[Node, Found | None]:
         if target in self.fetched:
@@ -175,7 +178,14 @@ class _Walk:
                 action = parse_action(text, file=node_id(owner, repo, sha, path))
                 found, kind = action, _action_kind(action.using)
         except Inaccessible as e:
-            return _failed(target, sha, (kind, path), "inaccessible", e), None
+            reason = str(e)
+            if target.workspace:
+                # Here a 404 usually means the job checked out something else.
+                reason = (
+                    f"./{target.path} is not in {_repo(owner, repo)}@{target.ref[:7]}. "
+                    "./ actions come from the job's workspace, which may hold another checkout"
+                )
+            return _failed(target, sha, (kind, path), "inaccessible", reason), None
         except ApiError as e:
             return _failed(target, sha, (kind, path), "api_error", e), None
         except ParseError as e:
