@@ -48,6 +48,17 @@
           "title": "Dst",
           "type": "string"
         },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "lock_owner": {
           "anyOf": [
             {
@@ -61,7 +72,15 @@
           "title": "Lock Owner"
         },
         "ref": {
-          "$ref": "#/$defs/Ref"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "resolved_sha": {
           "anyOf": [
@@ -83,7 +102,6 @@
       "required": [
         "src",
         "dst",
-        "ref",
         "boundary"
       ],
       "title": "Edge",
@@ -155,6 +173,88 @@
         }
       },
       "title": "Graph",
+      "type": "object"
+    },
+    "ImageRef": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Digest"
+        },
+        "dynamic": {
+          "default": false,
+          "title": "Dynamic",
+          "type": "boolean"
+        },
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "raw": {
+          "title": "Raw",
+          "type": "string"
+        },
+        "registry": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Registry"
+        },
+        "source": {
+          "enum": [
+            "job_container",
+            "service",
+            "docker_uses",
+            "action_image",
+            "dockerfile_from"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tag"
+        }
+      },
+      "required": [
+        "raw",
+        "name",
+        "source",
+        "file",
+        "line"
+      ],
+      "title": "ImageRef",
       "type": "object"
     },
     "Node": {

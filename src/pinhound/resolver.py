@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pinhound.github.api import GitHub, Inaccessible
 from pinhound.github.client import ApiError
-from pinhound.model import Edge, Graph, Node, NodeKind, NodeStatus, Ref
+from pinhound.model import Edge, Graph, ImageRef, Node, NodeKind, NodeStatus, Ref
 from pinhound.parser.action import parse_action
 from pinhound.parser.errors import ParseError
 from pinhound.parser.workflow import parse_workflow
@@ -107,12 +107,22 @@ class _Walk:
                     lock = _at(child) if target.reusable else parent.lock
                     queue.append(_Open(child, child_found, parent.depth + 1, lock))
 
+            for image in parent.found.images:
+                self._add_image(parent.node, image)
+
         # Sorted so two runs on the same commits give the same output.
-        edges = sorted(self.edges, key=lambda e: (e.src, e.ref.line, e.dst))
+        edges = sorted(self.edges, key=lambda e: (e.src, e.line, e.dst))
         return Graph(
             nodes=sorted(self.nodes.values(), key=lambda n: n.id),
             edges=mark_cycles(self.root.id, edges),
         )
+
+    def _add_image(self, parent: Node, image: ImageRef) -> None:
+        # Images are leaves: what runs inside one is outside what a workflow pins.
+        node = Node(id=f"image:{image.raw}", kind="image", path=image.raw)
+        self.nodes.setdefault(node.id, node)
+        # Image tags are not in actions.lock, so no lock_owner.
+        self.edges.append(Edge(src=parent.id, dst=node.id, image=image, boundary=False))
 
     def _target(self, uses: Ref, parent: Node) -> _Target | None:
         reusable = uses.kind.endswith("reusable")
@@ -127,7 +137,7 @@ class _Walk:
         elif uses.kind in ("local_reusable", "self_action", "self_reusable"):
             where = parent
         else:
-            # docker:// is an image, not a repo.
+            # docker:// is added as an image from Found.images.
             return None
         owner, _, repo = (where.repo or "").partition("/")
         return _Target(owner, repo, where.sha or "", uses.path, reusable)

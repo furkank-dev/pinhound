@@ -3,7 +3,7 @@
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 SCHEMA_VERSION = "1"
 
@@ -70,12 +70,36 @@ class Node(_Model):
 class Edge(_Model):
     src: str
     dst: str
-    ref: Ref
+    # Exactly one of these: a `uses:` value or a container image.
+    ref: Ref | None = None
+    image: ImageRef | None = None
     boundary: bool
     resolved_sha: str | None = None
     lock_owner: str | None = None
     # The edge leads back to a node on its own path from the root.
     cycle: bool = False
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "Edge":
+        if (self.ref is None) == (self.image is None):
+            raise ValueError("an edge needs either ref or image")
+        return self
+
+    @property
+    def raw(self) -> str:
+        """The value as written in the file."""
+        return self._target().raw
+
+    @property
+    def line(self) -> int:
+        return self._target().line
+
+    def _target(self) -> Ref | ImageRef:
+        if self.ref is not None:
+            return self.ref
+        if self.image is not None:
+            return self.image
+        raise ValueError("edge without ref or image")
 
 
 class Graph(_Model):

@@ -1,4 +1,4 @@
-from pinhound.model import Edge, Graph, Node, Ref
+from pinhound.model import Edge, Graph, ImageRef, Node, Ref
 from pinhound.scan import edge_state, scan_graph
 
 ROOT = "root/app@" + "1" * 40 + ":.github/workflows/ci.yml"
@@ -30,8 +30,21 @@ def test_failed_node_is_reported_once() -> None:
         ],
     )
     hits = scan_graph(graph, ROOT)
-    assert [(h.rule, h.edge.ref.line) for h in hits] == [
+    assert [(h.rule, h.edge.line) for h in hits] == [
         ("unpinned", 5),
         ("unknown", 5),
         ("unpinned", 9),
     ]
+
+
+def image_edge(raw: str, **fields: object) -> Edge:
+    image = ImageRef.model_validate(
+        {"raw": raw, "name": raw, "source": "job_container", "file": ROOT, "line": 3, **fields}
+    )
+    return Edge(src=ROOT, dst=f"image:{raw}", image=image, boundary=False)
+
+
+def test_image_state() -> None:
+    assert edge_state(image_edge("node:20", tag="20")) == "moving"
+    assert edge_state(image_edge("node@sha256:ab", digest="sha256:ab")) == "pinned"
+    assert edge_state(image_edge("${{ matrix.image }}", dynamic=True)) == "unknown"

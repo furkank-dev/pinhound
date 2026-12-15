@@ -171,7 +171,7 @@ def test_depth_limit_stops_the_walk() -> None:
 
 def test_lock_owner_follows_the_file_that_uses_the_action() -> None:
     graph = resolve(make_github(), "root", "app", ".github/workflows/ci.yml", "main")
-    owners = {(e.src.split("@")[0], e.ref.raw): e.lock_owner for e in graph.edges}
+    owners = {(e.src.split("@")[0], e.raw): e.lock_owner for e in graph.edges}
     flows = f"lib/flows@{'2' * 40}"
     assert owners == {
         # A reusable call is in no lock.
@@ -182,3 +182,43 @@ def test_lock_owner_follows_the_file_that_uses_the_action() -> None:
         # An action's own dependencies go into the same lock as the action.
         ("lib/setup", "lib/setup@main"): flows,
     }
+
+
+def test_images_become_leaf_nodes() -> None:
+    digest = "sha256:" + "a" * 64
+    files = {
+        "root/app/.github/workflows/ci.yml": f"""\
+jobs:
+  a:
+    container: node:20
+    services:
+      db:
+        image: postgres@{digest}
+    steps:
+      - uses: docker://alpine:3.20
+      - uses: docker://alpine:3.20
+""",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split("/")
+        if parts[4] == "commits":
+            return httpx.Response(200, text=SHAS["main"])
+        text = files["/".join(parts[2:4] + parts[5:])]
+        content = base64.b64encode(text.encode()).decode()
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content})
+
+    gh = GitHub(Client(transport=httpx.MockTransport(handler)), Cache())
+    graph = resolve(gh, "root", "app", ".github/workflows/ci.yml", "main")
+    assert [n.id for n in graph.nodes if n.kind == "image"] == [
+        "image:alpine:3.20",
+        "image:node:20",
+        f"image:postgres@{digest}",
+    ]
+    # Both steps get an edge, even though they share one node.
+    assert [(e.line, e.raw) for e in graph.edges] == [
+        (3, "node:20"),
+        (6, f"postgres@{digest}"),
+        (8, "alpine:3.20"),
+        (9, "alpine:3.20"),
+    ]

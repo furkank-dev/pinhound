@@ -46,9 +46,11 @@ def test_chain_of_ag_rt_caller() -> None:
     assert [n.kind for n in graph.nodes] == ["reusable", "workflow", "composite"]
     callee_edge, caller_edge = graph.edges
     assert caller_edge.dst == f"{CALLEE}:.github/workflows/reusable.yml"
+    assert caller_edge.ref is not None
     assert caller_edge.ref.ref_type == "sha40"
     # The callee is pinned, but inside it the action still moves with main.
-    assert callee_edge.ref.raw == "furkank-dev/ag-rt-inner@main"
+    assert callee_edge.ref is not None
+    assert callee_edge.raw == "furkank-dev/ag-rt-inner@main"
     assert callee_edge.ref.ref_type == "symbolic"
 
     # A second run with the same cache sends no request at all.

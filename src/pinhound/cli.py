@@ -10,7 +10,7 @@ from pinhound.github.api import GitHub, Inaccessible
 from pinhound.github.cache import Cache, default_path
 from pinhound.github.calllog import CallLog
 from pinhound.github.client import ApiError, Client, token_from_env
-from pinhound.model import Edge, Graph
+from pinhound.model import Edge, Graph, Node
 from pinhound.parser.errors import ParseError
 from pinhound.resolver import Limits, node_id, resolve
 from pinhound.scan import Hit, edge_state, scan_graph
@@ -76,7 +76,7 @@ def short(node: str) -> str:
 
 
 def where(edge: Edge) -> str:
-    return f"{short(edge.src)}:{edge.ref.line}"
+    return f"{short(edge.src)}:{edge.line}"
 
 
 def plural(n: int, word: str) -> str:
@@ -87,7 +87,7 @@ def print_scan(results: list[Result], log: CallLog) -> None:
     for r in results:
         print(f"{r.target.owner}/{r.target.repo}@{r.target.ref} ({r.sha[:7]}) {r.workflow}")
         for f in r.findings:
-            print(f"  {f.rule:16} {f.edge.ref.raw}")
+            print(f"  {f.rule:16} {f.edge.raw}")
             print(f"    --> {where(f.edge)}")
             if f.reason:
                 print(f"    = {f.reason}")
@@ -109,6 +109,24 @@ def print_scan(results: list[Result], log: CallLog) -> None:
     )
 
 
+def tree_line(edge: Edge, node: Node) -> str:
+    """One line of the graph tree: line number, the value as written and its state."""
+    state = edge_state(edge)
+    if edge.image is not None:
+        text = f"{edge.line}: image {edge.raw}  {state}"
+    elif edge.ref is not None and edge.ref.ref_type == "sha40" and edge.ref.ref:
+        text = f"{edge.line}: {edge.raw.replace(edge.ref.ref, edge.ref.ref[:7])}  {state}"
+    elif state == "moving" and edge.resolved_sha:
+        text = f"{edge.line}: {edge.raw}  moving -> {edge.resolved_sha[:7]}"
+    else:
+        text = f"{edge.line}: {edge.raw}  {state}"
+    if edge.cycle:
+        text += "  [cycle]"
+    if node.status != "ok":
+        text += f"  [{node.status}]"
+    return text
+
+
 def print_tree(graph: Graph, root: str) -> None:
     children: dict[str, list[Edge]] = {}
     for edge in graph.edges:
@@ -121,19 +139,8 @@ def print_tree(graph: Graph, root: str) -> None:
         edges = children.get(node, [])
         for i, edge in enumerate(edges):
             last = i == len(edges) - 1
-            pinned = edge_state(edge) == "pinned"
-            uses = (
-                edge.ref.raw.replace(edge.ref.ref or "", (edge.ref.ref or "")[:7])
-                if pinned
-                else edge.ref.raw
-            )
-            label = "pinned" if pinned else f"moving -> {(edge.resolved_sha or '')[:7]}"
-            again = " (see above)" if edge.dst in shown else ""
-            if edge.cycle:
-                again += "  [cycle]"
-            if nodes[edge.dst].status != "ok":
-                again += f"  [{nodes[edge.dst].status}]"
-            print(f"{indent}{'└── ' if last else '├── '}{edge.ref.line}: {uses}  {label}{again}")
+            again = " (see above)" if edge.dst in shown and nodes[edge.dst].kind != "image" else ""
+            print(f"{indent}{'└── ' if last else '├── '}{tree_line(edge, nodes[edge.dst])}{again}")
             if edge.dst not in shown:
                 shown.add(edge.dst)
                 walk(edge.dst, indent + ("    " if last else "│   "))
@@ -144,10 +151,10 @@ def print_tree(graph: Graph, root: str) -> None:
 def finding_json(f: Hit) -> dict[str, Any]:
     out = {
         "rule": f.rule,
-        "uses": f.edge.ref.raw,
-        "ref_type": f.edge.ref.ref_type,
-        "location": f"{f.edge.src}:{f.edge.ref.line}",
-        "via": [f"{e.src}:{e.ref.line}" for e in f.via],
+        "uses": f.edge.raw,
+        "ref_type": f.edge.ref.ref_type if f.edge.ref else "image",
+        "location": f"{f.edge.src}:{f.edge.line}",
+        "via": [f"{e.src}:{e.line}" for e in f.via],
     }
     if f.reason:
         out["reason"] = f.reason
