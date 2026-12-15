@@ -13,7 +13,7 @@ from pinhound.github.client import ApiError, Client, token_from_env
 from pinhound.model import Edge, Graph
 from pinhound.parser.errors import ParseError
 from pinhound.resolver import node_id, resolve
-from pinhound.scan import Unpinned, find_unpinned
+from pinhound.scan import Hit, edge_state, scan_graph
 
 # Same meaning as in ruff and most linters.
 EXIT_OK = 0
@@ -44,7 +44,7 @@ class Result:
     sha: str
     workflow: str
     graph: Graph
-    findings: list[Unpinned]
+    findings: list[Hit]
 
 
 def run(gh: GitHub, targets: list[Target]) -> tuple[list[Result], list[str]]:
@@ -65,7 +65,7 @@ def run(gh: GitHub, targets: list[Target]) -> tuple[list[Result], list[str]]:
                 errors.append(str(e))
                 continue
             root = node_id(t.owner, t.repo, sha, path)
-            results.append(Result(t, sha, path, graph, find_unpinned(graph, root)))
+            results.append(Result(t, sha, path, graph, scan_graph(graph, root)))
     return results, errors
 
 
@@ -89,19 +89,23 @@ def print_scan(results: list[Result], log: CallLog) -> None:
         for f in r.findings:
             print(f"  {f.rule:16} {f.edge.ref.raw}")
             print(f"    --> {where(f.edge)}")
+            if f.reason:
+                print(f"    = {f.reason}")
             for step in reversed(f.via):
-                state = "pinned" if step.ref.ref_type == "sha40" else "moving"
-                print(f"    via {where(step)} ({state})")
+                print(f"    via {where(step)} ({edge_state(step)})")
         if not r.findings:
             print("  no unpinned refs")
         print()
 
-    unpinned = sum(f.rule == "unpinned" for r in results for f in r.findings)
-    hidden = sum(f.rule == "hidden-unpinned" for r in results for f in r.findings)
+    counts = {rule: 0 for rule in ("unpinned", "hidden-unpinned", "unknown")}
+    for r in results:
+        for f in r.findings:
+            counts[f.rule] += 1
     cached = sum(line.split()[3] == "cache" for line in log.lines)
     print(
-        f"{plural(len(results), 'workflow')}, {unpinned} unpinned, {hidden} hidden-unpinned "
-        f"({len(log.lines) - cached} requests, {cached} from cache)"
+        f"{plural(len(results), 'workflow')}, "
+        + ", ".join(f"{n} {rule}" for rule, n in counts.items())
+        + f" ({len(log.lines) - cached} requests, {cached} from cache)"
     )
 
 
@@ -109,6 +113,7 @@ def print_tree(graph: Graph, root: str) -> None:
     children: dict[str, list[Edge]] = {}
     for edge in graph.edges:
         children.setdefault(edge.src, []).append(edge)
+    nodes = {n.id: n for n in graph.nodes}
     print(short(root))
     shown = {root}
 
@@ -116,7 +121,7 @@ def print_tree(graph: Graph, root: str) -> None:
         edges = children.get(node, [])
         for i, edge in enumerate(edges):
             last = i == len(edges) - 1
-            pinned = edge.ref.ref_type == "sha40"
+            pinned = edge_state(edge) == "pinned"
             uses = (
                 edge.ref.raw.replace(edge.ref.ref or "", (edge.ref.ref or "")[:7])
                 if pinned
@@ -124,6 +129,8 @@ def print_tree(graph: Graph, root: str) -> None:
             )
             label = "pinned" if pinned else f"moving -> {(edge.resolved_sha or '')[:7]}"
             again = " (see above)" if edge.dst in shown else ""
+            if nodes[edge.dst].status != "ok":
+                again += f"  [{nodes[edge.dst].status}]"
             print(f"{indent}{'└── ' if last else '├── '}{edge.ref.line}: {uses}  {label}{again}")
             if edge.dst not in shown:
                 shown.add(edge.dst)
@@ -132,14 +139,17 @@ def print_tree(graph: Graph, root: str) -> None:
     walk(root, "")
 
 
-def finding_json(f: Unpinned) -> dict[str, Any]:
-    return {
+def finding_json(f: Hit) -> dict[str, Any]:
+    out = {
         "rule": f.rule,
         "uses": f.edge.ref.raw,
         "ref_type": f.edge.ref.ref_type,
         "location": f"{f.edge.src}:{f.edge.ref.line}",
         "via": [f"{e.src}:{e.ref.line}" for e in f.via],
     }
+    if f.reason:
+        out["reason"] = f.reason
+    return out
 
 
 def result_json(r: Result, *, graph: bool) -> dict[str, Any]:

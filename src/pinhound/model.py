@@ -50,14 +50,21 @@ class ImageRef(_Model):
     line: int
 
 
+# "action" is an action whose action.yml could not be read, so its type is unknown.
+NodeKind = Literal["workflow", "reusable", "composite", "node", "docker", "action", "image"]
+NodeStatus = Literal["ok", "inaccessible", "api_error", "parse_error", "limit"]
+
+
 class Node(_Model):
     id: str
-    kind: Literal["workflow", "reusable", "composite", "node", "docker", "image"]
+    kind: NodeKind
     repo: str | None = None
     sha: str | None = None
     path: str | None = None
     lock: Literal["present", "absent", "unreadable", "n/a"] = "n/a"
-    status: Literal["ok", "inaccessible", "api_error", "parse_error", "limit"] = "ok"
+    status: NodeStatus = "ok"
+    # Why the node is not "ok", in words a user can act on.
+    error: str | None = None
 
 
 class Edge(_Model):

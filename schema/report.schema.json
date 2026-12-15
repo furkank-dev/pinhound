@@ -155,6 +155,18 @@
     "Node": {
       "additionalProperties": false,
       "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -166,6 +178,7 @@
             "composite",
             "node",
             "docker",
+            "action",
             "image"
           ],
           "title": "Kind",

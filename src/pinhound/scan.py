@@ -1,4 +1,4 @@
-"""Find refs in a resolved graph that are not pinned to a full SHA."""
+"""Find refs in a resolved graph that are moving or could not be checked."""
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -6,18 +6,31 @@ from typing import Literal
 
 from pinhound.model import Edge, Graph
 
-Rule = Literal["unpinned", "hidden-unpinned"]
+Rule = Literal["unpinned", "hidden-unpinned", "unknown"]
+State = Literal["pinned", "moving"]
+
+# These point into the same commit as the file that uses them.
+SAME_COMMIT = {"local_reusable", "self_action", "self_reusable"}
+
+
+def edge_state(edge: Edge) -> State:
+    if edge.ref.kind in SAME_COMMIT:
+        return "pinned"
+    # A short SHA can be faked by a tag or branch with the same name.
+    return "pinned" if edge.ref.ref_type == "sha40" else "moving"
 
 
 @dataclass(frozen=True)
-class Unpinned:
+class Hit:
     rule: Rule
     edge: Edge
-    # Edges from the root down to the file that holds the moving ref.
+    # Edges from the root down to the file that holds the ref.
     via: list[Edge]
+    # Set for "unknown": why the target could not be read.
+    reason: str | None = None
 
 
-def find_unpinned(graph: Graph, root: str) -> list[Unpinned]:
+def scan_graph(graph: Graph, root: str) -> list[Hit]:
     children: dict[str, list[Edge]] = defaultdict(list)
     for edge in graph.edges:
         children[edge.src].append(edge)
@@ -34,17 +47,21 @@ def find_unpinned(graph: Graph, root: str) -> list[Unpinned]:
                 reached_by[edge.dst] = edge
                 queue.append(edge.dst)
 
-    found = []
+    status = {n.id: n for n in graph.nodes}
+    hits = []
     for edge in graph.edges:
-        # A short SHA can be faked by a tag or branch with the same name.
-        if edge.ref.ref_type == "sha40":
-            continue
         via = []
         node = edge.src
         while node in reached_by:
             via.append(reached_by[node])
             node = reached_by[node].src
         via.reverse()
-        rule: Rule = "unpinned" if edge.src == root else "hidden-unpinned"
-        found.append(Unpinned(rule, edge, via))
-    return found
+
+        if edge_state(edge) == "moving":
+            rule: Rule = "unpinned" if edge.src == root else "hidden-unpinned"
+            hits.append(Hit(rule, edge, via))
+        target = status[edge.dst]
+        # Each failed node is reported once, on the edge that reached it first.
+        if target.status != "ok" and reached_by.get(edge.dst) == edge:
+            hits.append(Hit("unknown", edge, via, target.error))
+    return hits

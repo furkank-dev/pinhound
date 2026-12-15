@@ -72,3 +72,54 @@ def test_each_node_is_fetched_once() -> None:
     resolve(gh, "root", "app", ".github/workflows/ci.yml", "main")
     requests = [line.split()[2] for line in gh.client.log.lines if line.split()[3] != "cache"]
     assert len(requests) == len(set(requests))
+
+
+BROKEN = {
+    "root/app/.github/workflows/ci.yml": """\
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: gone/away@v1
+      - uses: lib/broken@v1
+      - uses: lib/setup@main
+""",
+    "lib/broken/action.yml": "runs: [not, a, mapping",
+    "lib/setup/action.yml": "runs:\n  using: node20\n  main: index.js\n",
+}
+
+
+def broken_handler(request: httpx.Request) -> httpx.Response:
+    parts = request.url.path.split("/")
+    owner, repo = parts[2], parts[3]
+    if owner == "gone":
+        return httpx.Response(404)
+    if parts[4] == "commits":
+        return httpx.Response(200, text=SHAS[parts[5]])
+    text = BROKEN.get(f"{owner}/{repo}/{'/'.join(parts[5:])}")
+    if text is None:
+        return httpx.Response(404)
+    content = base64.b64encode(text.encode()).decode()
+    return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content})
+
+
+def test_a_failed_node_does_not_stop_the_walk() -> None:
+    gh = GitHub(Client(transport=httpx.MockTransport(broken_handler)), Cache())
+    graph = resolve(gh, "root", "app", ".github/workflows/ci.yml", "main")
+    status = {n.id.split("@")[0]: (n.kind, n.status) for n in graph.nodes}
+    assert status == {
+        "gone/away": ("action", "inaccessible"),
+        "lib/broken": ("action", "parse_error"),
+        "lib/setup": ("node", "ok"),
+        "root/app": ("workflow", "ok"),
+    }
+    assert len(graph.edges) == 3
+
+
+def test_a_node_without_a_sha_is_named_by_its_ref() -> None:
+    gh = GitHub(Client(transport=httpx.MockTransport(broken_handler)), Cache())
+    graph = resolve(gh, "root", "app", ".github/workflows/ci.yml", "main")
+    gone = next(n for n in graph.nodes if n.repo == "gone/away")
+    assert (gone.id, gone.sha) == ("gone/away@v1:action.yml", None)
+    assert gone.error is not None
+    assert "404" in gone.error
