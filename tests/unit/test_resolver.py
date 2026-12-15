@@ -204,7 +204,9 @@ jobs:
         parts = request.url.path.split("/")
         if parts[4] == "commits":
             return httpx.Response(200, text=SHAS["main"])
-        text = files["/".join(parts[2:4] + parts[5:])]
+        text = files.get("/".join(parts[2:4] + parts[5:]))
+        if text is None:
+            return httpx.Response(404)
         content = base64.b64encode(text.encode()).decode()
         return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content})
 
@@ -222,3 +224,78 @@ jobs:
         (8, "alpine:3.20"),
         (9, "alpine:3.20"),
     ]
+
+
+def locked_github(locked_sha: str) -> GitHub:
+    """root/app uses lib/setup@main, and its own lock pins that to locked_sha."""
+    lock = f"""\
+version: 'v0.0.3'
+workflows:
+    '.github/workflows/ci.yml':
+        - 'lib/setup@main'
+dependencies:
+    'lib/setup@main':
+        ref: 'main'
+        commit: 'sha1-{locked_sha}'
+        owner_id: 1
+        repo_id: 2
+"""
+    files = {
+        f"root/app/{'1' * 40}/.github/workflows/ci.yml": """\
+jobs:
+  a:
+    steps:
+      - uses: lib/setup@main
+  b:
+    uses: lib/flows/.github/workflows/build.yml@main
+""",
+        f"root/app/{'1' * 40}/.github/workflows/actions.lock": lock,
+        f"lib/setup/{'4' * 40}/action.yml": "runs:\n  using: node20\n  main: old.js\n",
+        f"lib/setup/{'1' * 40}/action.yml": "runs:\n  using: node24\n  main: new.js\n",
+        f"lib/flows/{'1' * 40}/.github/workflows/build.yml": "on: workflow_call\n",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split("/")
+        if parts[4] == "commits":
+            return httpx.Response(200, text=SHAS["main"])
+        sha = request.url.params["ref"]
+        text = files.get("/".join([*parts[2:4], sha, *parts[5:]]))
+        if text is None:
+            return httpx.Response(404)
+        content = base64.b64encode(text.encode()).decode()
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content})
+
+    return GitHub(Client(transport=httpx.MockTransport(handler)), Cache())
+
+
+def test_a_locked_action_is_followed_at_the_locked_commit() -> None:
+    graph = resolve(locked_github("4" * 40), "root", "app", ".github/workflows/ci.yml", "main")
+    edge = next(e for e in graph.edges if e.raw == "lib/setup@main")
+    assert edge.coverage == "covered"
+    # The runner checks out the locked commit, not where main points today.
+    assert edge.dst == f"lib/setup@{'4' * 40}:action.yml"
+    assert (edge.locked_sha, edge.resolved_sha) == ("4" * 40, "1" * 40)
+    root = next(n for n in graph.nodes if n.kind == "workflow")
+    assert root.lock == "present"
+
+
+def test_a_reusable_call_is_never_covered() -> None:
+    graph = resolve(locked_github("4" * 40), "root", "app", ".github/workflows/ci.yml", "main")
+    edge = next(e for e in graph.edges if e.ref is not None and e.ref.kind == "reusable")
+    assert edge.coverage == "not_covered"
+
+
+def test_a_locked_commit_that_cannot_be_read() -> None:
+    graph = resolve(locked_github("5" * 40), "root", "app", ".github/workflows/ci.yml", "main")
+    node = next(n for n in graph.nodes if n.repo == "lib/setup")
+    assert node.status == "inaccessible"
+    assert node.error is not None
+    assert node.error.startswith("the lock pins lib/setup@5555555")
+
+
+def test_locks_can_be_ignored() -> None:
+    gh = locked_github("4" * 40)
+    graph = resolve(gh, "root", "app", ".github/workflows/ci.yml", "main", read_locks=False)
+    assert all(e.coverage is None for e in graph.edges)
+    assert all("actions.lock" not in line for line in gh.client.log.lines)

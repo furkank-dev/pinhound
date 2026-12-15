@@ -39,6 +39,24 @@
           "title": "Boundary",
           "type": "boolean"
         },
+        "coverage": {
+          "anyOf": [
+            {
+              "enum": [
+                "covered",
+                "not_covered",
+                "no_lock",
+                "unreadable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage"
+        },
         "cycle": {
           "default": false,
           "title": "Cycle",
@@ -70,6 +88,18 @@
           ],
           "default": null,
           "title": "Lock Owner"
+        },
+        "locked_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Locked Sha"
         },
         "ref": {
           "anyOf": [

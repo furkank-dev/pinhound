@@ -47,7 +47,9 @@ class Result:
     findings: list[Hit]
 
 
-def run(gh: GitHub, targets: list[Target], limits: Limits) -> tuple[list[Result], list[str]]:
+def run(
+    gh: GitHub, targets: list[Target], limits: Limits, *, read_locks: bool = True
+) -> tuple[list[Result], list[str]]:
     results, errors = [], []
     for t in targets:
         try:
@@ -60,7 +62,7 @@ def run(gh: GitHub, targets: list[Target], limits: Limits) -> tuple[list[Result]
             errors.append(f"{t.owner}/{t.repo}@{t.ref}: no workflow files")
         for path in workflows:
             try:
-                graph = resolve(gh, t.owner, t.repo, path, sha, limits)
+                graph = resolve(gh, t.owner, t.repo, path, sha, limits, read_locks=read_locks)
             except (Inaccessible, ApiError, ParseError) as e:
                 errors.append(str(e))
                 continue
@@ -101,10 +103,12 @@ def print_scan(results: list[Result], log: CallLog) -> None:
     for r in results:
         for f in r.findings:
             counts[f.rule] += 1
+    locked = sum(e.coverage == "covered" for r in results for e in r.graph.edges)
     cached = sum(line.split()[3] == "cache" for line in log.lines)
     print(
         f"{plural(len(results), 'workflow')}, "
         + ", ".join(f"{n} {rule}" for rule, n in counts.items())
+        + f", {locked} locked"
         + f" ({len(log.lines) - cached} requests, {cached} from cache)"
     )
 
@@ -116,10 +120,18 @@ def tree_line(edge: Edge, node: Node) -> str:
         text = f"{edge.line}: image {edge.raw}  {state}"
     elif edge.ref is not None and edge.ref.ref_type == "sha40" and edge.ref.ref:
         text = f"{edge.line}: {edge.raw.replace(edge.ref.ref, edge.ref.ref[:7])}  {state}"
+    elif state == "locked" and edge.locked_sha:
+        text = f"{edge.line}: {edge.raw}  locked -> {edge.locked_sha[:7]}"
+        if edge.resolved_sha and edge.resolved_sha != edge.locked_sha:
+            text += f" (ref now {edge.resolved_sha[:7]})"
     elif state == "moving" and edge.resolved_sha:
         text = f"{edge.line}: {edge.raw}  moving -> {edge.resolved_sha[:7]}"
     else:
         text = f"{edge.line}: {edge.raw}  {state}"
+    if state == "moving" and edge.coverage:
+        text += "  [" + edge.coverage.replace("_", " ") + "]"
+    if node.lock in ("present", "absent", "unreadable"):
+        text += f"  (lock {node.lock})"
     if edge.cycle:
         text += "  [cycle]"
     if node.status != "ok":
@@ -132,7 +144,8 @@ def print_tree(graph: Graph, root: str) -> None:
     for edge in graph.edges:
         children.setdefault(edge.src, []).append(edge)
     nodes = {n.id: n for n in graph.nodes}
-    print(short(root))
+    lock = nodes[root].lock
+    print(short(root) + (f"  (lock {lock})" if lock != "n/a" else ""))
     shown = {root}
 
     def walk(node: str, indent: str) -> None:
@@ -156,6 +169,8 @@ def finding_json(f: Hit) -> dict[str, Any]:
         "location": f"{f.edge.src}:{f.edge.line}",
         "via": [f"{e.src}:{e.line}" for e in f.via],
     }
+    if f.edge.coverage:
+        out["lock"] = f.edge.coverage
     if f.reason:
         out["reason"] = f.reason
     return out
@@ -202,6 +217,11 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--cache-dir", type=Path, help="where to keep the API cache")
     common.add_argument("--no-cache", action="store_true", help="do not read or write the cache")
     common.add_argument("--calls-log", type=Path, help="append every API call to this file")
+    common.add_argument(
+        "--ignore-locks",
+        action="store_true",
+        help="do not read actions.lock files, judge every ref by its SHA alone",
+    )
     common.add_argument(
         "--max-depth",
         type=positive_int,
@@ -256,7 +276,12 @@ def main(argv: list[str] | None = None) -> int:
     log = CallLog(args.calls_log)
     cache = Cache() if args.no_cache else Cache(cache_file(args.cache_dir))
     with Client(token_from_env(), log=log) as client:
-        results, errors = run(GitHub(client, cache), args.targets, Limits(max_depth=args.max_depth))
+        results, errors = run(
+            GitHub(client, cache),
+            args.targets,
+            Limits(max_depth=args.max_depth),
+            read_locks=not args.ignore_locks,
+        )
     cache.close()
 
     if args.format == "json":

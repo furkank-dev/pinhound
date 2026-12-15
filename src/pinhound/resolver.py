@@ -1,10 +1,11 @@
 """Build the dependency graph of a workflow by walking it breadth first."""
 
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pinhound.github.api import GitHub, Inaccessible
 from pinhound.github.client import ApiError
+from pinhound.lockfile.coverage import Check, Locks
 from pinhound.model import Edge, Graph, ImageRef, Node, NodeKind, NodeStatus, Ref
 from pinhound.parser.action import parse_action
 from pinhound.parser.errors import ParseError
@@ -25,12 +26,21 @@ class Limits:
 
 
 def resolve(
-    gh: GitHub, owner: str, repo: str, path: str, ref: str, limits: Limits = Limits()
+    gh: GitHub,
+    owner: str,
+    repo: str,
+    path: str,
+    ref: str,
+    limits: Limits = Limits(),
+    *,
+    read_locks: bool = True,
 ) -> Graph:
     """Follow every `uses:` from the workflow at owner/repo/path@ref.
 
     A problem with the root workflow is raised. Further down it only marks the
     node that failed, so one missing repo does not hide the rest of the graph.
+    With read_locks, an action that its lock owner's actions.lock covers is
+    followed at the locked commit, which is the one the runner checks out.
     """
     sha = gh.resolve_ref(owner, repo, ref)
     root = Node(
@@ -41,7 +51,7 @@ def resolve(
         path=path,
     )
     found = parse_workflow(gh.get_file(owner, repo, sha, path), file=root.id)
-    return _Walk(gh, limits, root).run(found)
+    return _Walk(gh, limits, root, Locks(gh) if read_locks else None).run(found)
 
 
 @dataclass(frozen=True)
@@ -55,6 +65,8 @@ class _Target:
     reusable: bool
     # A "./x" action: read from the root repo as a stand-in for the job's workspace.
     workspace: bool = False
+    # ref is the commit a lock pins, not the one written in `uses:`.
+    locked: bool = False
 
 
 @dataclass
@@ -69,10 +81,11 @@ class _Open:
 
 
 class _Walk:
-    def __init__(self, gh: GitHub, limits: Limits, root: Node) -> None:
+    def __init__(self, gh: GitHub, limits: Limits, root: Node, locks: Locks | None) -> None:
         self.gh = gh
         self.limits = limits
         self.root = root
+        self.locks = locks
         self.nodes: dict[str, Node] = {root.id: root}
         self.edges: list[Edge] = []
         # The same target used from many files is read once.
@@ -87,6 +100,11 @@ class _Walk:
                 target = self._target(uses, parent.node)
                 if target is None:
                     continue
+                check = self._check(uses, parent.lock)
+                today = None
+                if check is not None and check.sha is not None:
+                    today = self._today(target)
+                    target = replace(target, ref=check.sha, locked=True)
                 child, child_found = self._visit(target, depth=parent.depth + 1)
                 self.edges.append(
                     Edge(
@@ -94,9 +112,11 @@ class _Walk:
                         dst=child.id,
                         ref=uses,
                         boundary=child.repo != parent.node.repo,
-                        resolved_sha=child.sha,
+                        resolved_sha=today if target.locked else child.sha,
                         # Reusable calls never go into a lock, and same-commit refs need none.
                         lock_owner=parent.lock if uses.kind == "action" else None,
+                        coverage=check.coverage if check else None,
+                        locked_sha=check.sha if check else None,
                     )
                 )
                 # Two moving refs can point at each other, so a node is expanded only once.
@@ -115,9 +135,30 @@ class _Walk:
         # Sorted so two runs on the same commits give the same output.
         edges = sorted(self.edges, key=lambda e: (e.src, e.line, e.dst))
         return Graph(
-            nodes=sorted(self.nodes.values(), key=lambda n: n.id),
+            nodes=sorted((self._with_lock(n) for n in self.nodes.values()), key=lambda n: n.id),
             edges=mark_cycles(self.root.id, edges),
         )
+
+    def _check(self, uses: Ref, lock: str) -> Check | None:
+        """Ask the lock owner's lock about a moving remote ref."""
+        if self.locks is None or uses.kind not in ("action", "reusable"):
+            return None
+        if uses.ref_type == "sha40":
+            return None
+        return self.locks.check(lock, uses)
+
+    def _today(self, target: _Target) -> str | None:
+        # Only to show how far the lock is behind; a deleted tag does not stop the run.
+        try:
+            return self.gh.resolve_ref(target.owner, target.repo, target.ref)
+        except (Inaccessible, ApiError):
+            return None
+
+    def _with_lock(self, node: Node) -> Node:
+        # Only workflow files own a lock; an action's lock is the one of the file using it.
+        if self.locks is None or node.kind not in ("workflow", "reusable") or node.status != "ok":
+            return node
+        return node.model_copy(update={"lock": self.locks.at(_at(node)).state})
 
     def _add_image(self, parent: Node, image: ImageRef) -> None:
         # Images are leaves: what runs inside one is outside what a workflow pins.
@@ -179,7 +220,12 @@ class _Walk:
                 found, kind = action, _action_kind(action.using)
         except Inaccessible as e:
             reason = str(e)
-            if target.workspace:
+            if target.locked:
+                reason = (
+                    f"the lock pins {_repo(owner, repo)}@{target.ref[:7]}, which cannot be read. "
+                    "The run may fail to start"
+                )
+            elif target.workspace:
                 # Here a 404 usually means the job checked out something else.
                 reason = (
                     f"./{target.path} is not in {_repo(owner, repo)}@{target.ref[:7]}. "

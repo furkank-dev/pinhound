@@ -36,6 +36,7 @@ recorder = vcr.VCR(
 )
 
 CALLEE = "furkank-dev/ag-rt-callee@a01c0df8cb89664b54841f8c4deb9aa1c5c90b00"
+INNER_LOCKED = "d5faf425208ead5b4205a904eb7d1ca576dbc7d9"
 
 
 def test_chain_of_ag_rt_caller() -> None:
@@ -48,10 +49,13 @@ def test_chain_of_ag_rt_caller() -> None:
     assert caller_edge.dst == f"{CALLEE}:.github/workflows/reusable.yml"
     assert caller_edge.ref is not None
     assert caller_edge.ref.ref_type == "sha40"
-    # The callee is pinned, but inside it the action still moves with main.
+    # The action moves with main, but the callee's own lock pins it.
     assert callee_edge.ref is not None
     assert callee_edge.raw == "furkank-dev/ag-rt-inner@main"
     assert callee_edge.ref.ref_type == "symbolic"
+    assert callee_edge.coverage == "covered"
+    assert callee_edge.dst == f"furkank-dev/ag-rt-inner@{INNER_LOCKED}:action.yml"
+    assert callee_edge.resolved_sha != INNER_LOCKED
 
     # A second run with the same cache sends no request at all.
     gh.client.log.lines.clear()
@@ -68,14 +72,27 @@ def test_cassettes_hold_no_credentials() -> None:
             assert word not in text, f"{word} in {cassette.name}"
 
 
-def run_cli(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
-    with recorder.use_cassette("scan-ag-rt-caller.yaml"):
+def run_cli(
+    args: list[str], capsys: pytest.CaptureFixture[str], cassette: str = "scan-ag-rt-caller.yaml"
+) -> tuple[int, str]:
+    with recorder.use_cassette(cassette):
         code = main([*args, "--no-cache"])
     return code, capsys.readouterr().out
 
 
-def test_scan_reports_the_hidden_ref(capsys: pytest.CaptureFixture[str]) -> None:
+def test_scan_counts_the_locked_ref(capsys: pytest.CaptureFixture[str]) -> None:
     code, out = run_cli(["scan", "furkank-dev/ag-rt-caller"], capsys)
+    assert code == 0
+    assert "no unpinned refs" in out
+    assert "1 workflow, 0 unpinned, 0 hidden-unpinned, 0 unknown, 1 locked" in out
+
+
+def test_scan_without_locks_reports_the_hidden_ref(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run_cli(
+        ["scan", "furkank-dev/ag-rt-caller", "--ignore-locks"],
+        capsys,
+        cassette="scan-ag-rt-caller-ignore-locks.yaml",
+    )
     assert code == 1
     assert "hidden-unpinned  furkank-dev/ag-rt-inner@main" in out
     assert "--> furkank-dev/ag-rt-callee@a01c0df:.github/workflows/reusable.yml:14" in out
@@ -86,10 +103,11 @@ def test_scan_json(capsys: pytest.CaptureFixture[str]) -> None:
     _, out = run_cli(["scan", "furkank-dev/ag-rt-caller", "--format", "json"], capsys)
     (result,) = json.loads(out)["results"]
     assert result["workflow"] == ".github/workflows/ci.yml"
-    assert [f["rule"] for f in result["findings"]] == ["hidden-unpinned"]
+    assert result["findings"] == []
 
 
 def test_graph_tree(capsys: pytest.CaptureFixture[str]) -> None:
     code, out = run_cli(["graph", "furkank-dev/ag-rt-caller"], capsys)
     assert code == 0
-    assert "    └── 14: furkank-dev/ag-rt-inner@main  moving -> a1d9456" in out
+    assert "  (lock present)" in out
+    assert "    └── 14: furkank-dev/ag-rt-inner@main  locked -> d5faf42 (ref now " in out

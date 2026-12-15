@@ -3,7 +3,8 @@
 Sniffs out unpinned refs hiding behind pinned workflows.
 
 pinhound follows reusable workflows that are pinned to a SHA and checks what they call inside.
-Early work in progress: it can follow the chain and report moving refs, lockfiles are not checked yet.
+A ref counts as pinned when it is a full SHA or when the right repo's `actions.lock` records it.
+Early work in progress.
 
 ```
 pinhound scan owner/repo

@@ -19,6 +19,8 @@ RefKind = Literal[
 RefType = Literal["sha40", "short_sha", "symbolic", "none"]
 ImageSource = Literal["job_container", "service", "docker_uses", "action_image", "dockerfile_from"]
 Verdict = Literal["safe", "exposed", "unknown"]
+# What the lock that should cover a moving ref says about it.
+LockCoverage = Literal["covered", "not_covered", "no_lock", "unreadable"]
 
 
 class _Model(BaseModel):
@@ -74,8 +76,13 @@ class Edge(_Model):
     ref: Ref | None = None
     image: ImageRef | None = None
     boundary: bool
+    # Where the ref points today.
     resolved_sha: str | None = None
     lock_owner: str | None = None
+    # Set only for a moving ref, when locks are read.
+    coverage: LockCoverage | None = None
+    # The commit the lock pins; the walk goes on from here, as the runner does.
+    locked_sha: str | None = None
     # The edge leads back to a node on its own path from the root.
     cycle: bool = False
 
