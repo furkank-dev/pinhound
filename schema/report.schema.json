@@ -251,6 +251,8 @@
             "reusable",
             "local_action",
             "local_reusable",
+            "self_action",
+            "self_reusable",
             "docker_uses"
           ],
           "title": "Kind",

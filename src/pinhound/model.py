@@ -7,7 +7,15 @@ from pydantic import BaseModel, ConfigDict
 
 SCHEMA_VERSION = "1"
 
-RefKind = Literal["action", "reusable", "local_action", "local_reusable", "docker_uses"]
+RefKind = Literal[
+    "action",
+    "reusable",
+    "local_action",
+    "local_reusable",
+    "self_action",
+    "self_reusable",
+    "docker_uses",
+]
 RefType = Literal["sha40", "short_sha", "symbolic", "none"]
 ImageSource = Literal["job_container", "service", "docker_uses", "action_image", "dockerfile_from"]
 Verdict = Literal["safe", "exposed", "unknown"]

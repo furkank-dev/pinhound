@@ -73,6 +73,16 @@ def test_local_reusable_workflow() -> None:
     assert (ref.kind, ref.path) == ("local_reusable", ".github/workflows/build.yaml")
 
 
+def test_self_repository_action() -> None:
+    ref = step("$/.github/actions/hello-world-action")
+    assert (ref.kind, ref.path, ref.ref, ref.ref_type) == (
+        "self_action",
+        ".github/actions/hello-world-action",
+        None,
+        "none",
+    )
+
+
 def test_docker_step() -> None:
     ref = step("docker://alpine:3.8")
     assert (ref.kind, ref.path, ref.ref) == ("docker_uses", "alpine:3.8", None)
@@ -92,7 +102,10 @@ def test_uppercase_full_sha_is_still_a_sha() -> None:
         (f"checkout@{SHA}", False, "owner/repo"),
         ("actions/checkout/@v4", False, "empty path"),
         ("actions/checkout@${{ inputs.ref }}", False, "expressions"),
-        ("$/.github/actions/hello", False, "not supported yet"),
+        ("$/.github/actions/hello@v1", False, "cannot have an @ref"),
+        ("$/", False, "empty path"),
+        ("./", False, "empty path"),
+        ("$/build", True, "must be a file in .github/workflows/"),
         ("docker://alpine", True, "cannot use a docker image"),
         ("actions/checkout@v4", True, "must be a file in .github/workflows/"),
         ("./scripts/build.yml", True, "must be a file in .github/workflows/"),

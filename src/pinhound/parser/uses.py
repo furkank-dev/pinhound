@@ -37,14 +37,22 @@ def parse_uses(raw: str, *, file: str, line: int, job_level: bool) -> Ref:
         raise error("empty uses")
     if "${{" in value:
         raise error("expressions are not allowed in uses")
-    if value.startswith("$/"):
-        raise error("self-repository uses ($/) is not supported yet")
-
-    if value.startswith("./"):
+    # "./x" is a folder in the job's workspace, "$/x" is the repo that holds
+    # this file, at this file's commit.
+    if value.startswith(("./", "$/")):
+        self_repo = value.startswith("$/")
+        if self_repo and "@" in value:
+            raise error("$/ uses cannot have an @ref")
         local_path = value[2:]
+        if not local_path:
+            raise error("empty path")
         if job_level and not WORKFLOW_PATH.fullmatch(local_path):
             raise error("a local reusable workflow must be a file in .github/workflows/")
-        kind: RefKind = "local_reusable" if job_level else "local_action"
+        kind: RefKind
+        if self_repo:
+            kind = "self_reusable" if job_level else "self_action"
+        else:
+            kind = "local_reusable" if job_level else "local_action"
         return Ref(raw=value, kind=kind, path=local_path, file=file, line=line)
 
     if value.startswith("docker://"):
