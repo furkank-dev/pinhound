@@ -18,6 +18,10 @@ class Inaccessible(Exception):
 
     code = "B1"
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 class GitHub:
     def __init__(self, client: Client, cache: Cache) -> None:
@@ -63,6 +67,23 @@ class GitHub:
         self.cache.put_file(owner, repo, sha, path, content)
         return content.decode()
 
+    def get_optional_file(self, owner: str, repo: str, sha: str, path: str) -> str | None:
+        """Like get_file, but None when the commit has no such file.
+
+        Only for a commit already read: then a 404 means the file is not there,
+        which cannot change, so the answer is cached too.
+        """
+        if self.cache.is_missing(owner, repo, sha, path):
+            self.client.log.cached(f"/repos/{owner}/{repo}/contents/{quote(path)}?ref={sha}")
+            return None
+        try:
+            return self.get_file(owner, repo, sha, path)
+        except Inaccessible as e:
+            if e.status != 404:
+                raise
+            self.cache.put_missing(owner, repo, sha, path)
+            return None
+
     def get_action(self, owner: str, repo: str, sha: str, directory: str | None) -> tuple[str, str]:
         """Return the path and text of the action.yml (or action.yaml) in a directory."""
         prefix = f"{directory.strip('/')}/" if directory else ""
@@ -76,7 +97,7 @@ class GitHub:
     def _json(self, url: str) -> Any:
         resp = self.client.get(url)
         if resp.status_code in INACCESSIBLE:
-            raise Inaccessible(f"GET {url}: {resp.status_code}")
+            raise Inaccessible(f"GET {url}: {resp.status_code}", status=resp.status_code)
         if resp.status_code != 200:
             raise ApiError(f"GET {url}: {resp.status_code}", status=resp.status_code)
         return resp.json()

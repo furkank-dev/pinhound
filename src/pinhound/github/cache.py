@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS files (
     owner TEXT, repo TEXT, sha TEXT, path TEXT, content BLOB,
     PRIMARY KEY (owner, repo, sha, path)
 );
+CREATE TABLE IF NOT EXISTS missing (
+    owner TEXT, repo TEXT, sha TEXT, path TEXT,
+    PRIMARY KEY (owner, repo, sha, path)
+);
 CREATE TABLE IF NOT EXISTS refs (
     owner TEXT, repo TEXT, ref TEXT, sha TEXT, fetched_at REAL,
     PRIMARY KEY (owner, repo, ref)
@@ -55,6 +59,20 @@ class Cache:
                 (owner.lower(), repo.lower(), sha, path, content),
             )
 
+    def is_missing(self, owner: str, repo: str, sha: str, path: str) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM missing WHERE owner=? AND repo=? AND sha=? AND path=?",
+            (owner.lower(), repo.lower(), sha, path),
+        ).fetchone()
+        return row is not None
+
+    def put_missing(self, owner: str, repo: str, sha: str, path: str) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO missing VALUES (?, ?, ?, ?)",
+                (owner.lower(), repo.lower(), sha, path),
+            )
+
     def get_sha(self, owner: str, repo: str, ref: str) -> str | None:
         # A file at a sha never changes, but a branch or tag can move.
         row = self._db.execute(
@@ -78,6 +96,7 @@ class Cache:
     def clear(self) -> None:
         with self._db:
             self._db.execute("DELETE FROM files")
+            self._db.execute("DELETE FROM missing")
             self._db.execute("DELETE FROM refs")
 
     def close(self) -> None:
