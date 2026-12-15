@@ -239,6 +239,12 @@ dependencies:
         commit: 'sha1-{locked_sha}'
         owner_id: 1
         repo_id: 2
+    # gh actions-lock never writes a reusable workflow here; this one checks it is ignored.
+    'lib/flows@main':
+        ref: 'main'
+        commit: 'sha1-{locked_sha}'
+        owner_id: 1
+        repo_id: 3
 """
     files = {
         f"root/app/{'1' * 40}/.github/workflows/ci.yml": """\
