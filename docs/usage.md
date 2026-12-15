@@ -34,17 +34,24 @@ furkank-dev/ag-rt-caller@HEAD (2fd8231) .github/workflows/ci.yml
     --> furkank-dev/ag-rt-callee@a01c0df:.github/workflows/reusable.yml:14
     via furkank-dev/ag-rt-caller@2fd8231:.github/workflows/ci.yml:9 (pinned)
 
-1 workflow, 0 unpinned, 1 hidden-unpinned (6 requests, 0 from cache)
+1 workflow, 0 unpinned, 1 hidden-unpinned, 0 unknown (6 requests, 0 from cache)
 ```
 
 Each finding shows the `uses:` value, the file and line where it is written (`-->`), and how your workflow got there (`via`, nearest call first). Locations look like `owner/repo@sha:path:line`.
 
-There are two rules:
+There are three rules:
 
-- `unpinned`: a ref in your own workflow is not a full 40 character SHA. Tags, branches and short SHAs all count, since any of them can be moved to point at other code.
+- `unpinned`: a ref in your own workflow is not a full 40 character SHA. Tags, branches and short SHAs all count, since any of them can be moved to point at other code. A container image counts when it has no `@sha256:` digest.
 - `hidden-unpinned`: the same thing, but inside a workflow or action you call. You can't see it in your own files, and pinning your call to a SHA does not stop it from moving.
+- `unknown`: pinhound could not check what is behind a ref. The line after `=` says why: the repo or file is gone or private, the API kept failing, the file is not valid YAML, a limit was hit (see `--max-depth`), or an image name comes from an expression. The rest of the graph is still checked.
 
-Local `./path` actions and `docker://` images are not followed yet.
+What gets followed:
+
+- `owner/repo@ref` actions and `owner/repo/.github/workflows/x.yml@ref` reusable workflows, and everything they use in turn.
+- `$/path` is read from the same repo and commit as the file it is written in.
+- `./.github/workflows/x.yml` is read from the same repo and commit as the calling file, as GitHub does.
+- `./path` actions are read from your repo at the scanned commit, since that is what `actions/checkout` puts in the workspace by default. If a job checks out something else, this can be wrong.
+- `container:`, `services:`, `docker://` and a Docker action's `docker://` image are shown as images. Images built from a Dockerfile are not read yet.
 
 ## graph
 
@@ -57,6 +64,16 @@ furkank-dev/ag-rt-caller@2fd8231:.github/workflows/ci.yml
 
 The number before each line is the line of the `uses:` in its parent file. `moving -> a1d9456` is the commit the ref points to right now. A node that already showed up earlier in the tree is marked `(see above)` and not expanded again.
 
+A few more marks can show up at the end of a line:
+
+| Mark | Meaning |
+|---|---|
+| `[cycle]` | this call leads back to a file higher up on the same path |
+| `[inaccessible]` | the repo, ref or file does not exist or is private |
+| `[api_error]` | GitHub kept answering with an error, even after retries |
+| `[parse_error]` | the file is not a valid workflow or action |
+| `[limit]` | not read, because of `--max-depth` or because one repo used up its share of requests |
+
 ## Options
 
 These work with `scan` and `graph`:
@@ -67,6 +84,7 @@ These work with `scan` and `graph`:
 | `--cache-dir DIR` | where the cache lives, default `~/.cache/pinhound` |
 | `--no-cache` | use a throwaway cache for this run only |
 | `--calls-log FILE` | append one line per API call: time (UTC), method, path, status, remaining rate limit |
+| `--max-depth N` | how many levels of `uses:` to follow below the workflow, default 10. The runner itself stops nesting composite actions at 10. |
 
 A calls log looks like this:
 
@@ -90,7 +108,7 @@ A fine-grained token with "Public repositories (read-only)" access is enough. Th
 File contents at a commit never change, so they are kept forever. A branch or tag lookup is kept for an hour. Running the same scan twice in a row sends no requests the second time:
 
 ```
-1 workflow, 0 unpinned, 1 hidden-unpinned (0 requests, 6 from cache)
+1 workflow, 0 unpinned, 1 hidden-unpinned, 0 unknown (0 requests, 6 from cache)
 ```
 
 ```console
@@ -108,7 +126,7 @@ Same as ruff and most linters:
 | Code | Meaning |
 |---|---|
 | 0 | nothing found (`graph` always returns 0 unless something failed) |
-| 1 | `scan` found at least one unpinned ref |
+| 1 | `scan` found at least one unpinned or unknown ref |
 | 2 | bad arguments, or a repo, ref or file could not be read |
 
 ## Development
