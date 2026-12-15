@@ -27,7 +27,7 @@ class Limits:
 def resolve(
     gh: GitHub, owner: str, repo: str, path: str, ref: str, limits: Limits = Limits()
 ) -> Graph:
-    """Follow every remote `uses:` from the workflow at owner/repo/path@ref.
+    """Follow every `uses:` from the workflow at owner/repo/path@ref.
 
     A problem with the root workflow is raised. Further down it only marks the
     node that failed, so one missing repo does not hide the rest of the graph.
@@ -41,7 +41,18 @@ def resolve(
         path=path,
     )
     found = parse_workflow(gh.get_file(owner, repo, sha, path), file=root.id)
-    return _Walk(gh, limits).run(root, found)
+    return _Walk(gh, limits, root).run(found)
+
+
+@dataclass(frozen=True)
+class _Target:
+    """What a `uses:` points to: a workflow file or an action folder at a ref."""
+
+    owner: str
+    repo: str
+    ref: str
+    path: str | None
+    reusable: bool
 
 
 @dataclass
@@ -51,28 +62,30 @@ class _Open:
     node: Node
     found: Found
     depth: int
+    # owner/repo@sha whose actions.lock should cover the actions this file uses.
+    lock: str
 
 
 class _Walk:
-    def __init__(self, gh: GitHub, limits: Limits) -> None:
+    def __init__(self, gh: GitHub, limits: Limits, root: Node) -> None:
         self.gh = gh
         self.limits = limits
-        self.nodes: dict[str, Node] = {}
+        self.root = root
+        self.nodes: dict[str, Node] = {root.id: root}
         self.edges: list[Edge] = []
-        # The same `uses:` in many files is read once.
-        self.fetched: dict[tuple[str, ...], tuple[Node, Found | None]] = {}
+        # The same target used from many files is read once.
+        self.fetched: dict[_Target, tuple[Node, Found | None]] = {}
         self.per_repo: Counter[str] = Counter()
 
-    def run(self, root: Node, found: Found) -> Graph:
-        self.nodes[root.id] = root
-        queue = deque([_Open(root, found, depth=0)])
+    def run(self, found: Found) -> Graph:
+        queue = deque([_Open(self.root, found, depth=0, lock=_at(self.root))])
         while queue:
             parent = queue.popleft()
             for uses in parent.found.refs:
-                # Local paths and docker images are handled in a later step.
-                if uses.kind not in ("action", "reusable"):
+                target = self._target(uses, parent.node)
+                if target is None:
                     continue
-                child, child_found = self._visit(uses, depth=parent.depth + 1)
+                child, child_found = self._visit(target, depth=parent.depth + 1)
                 self.edges.append(
                     Edge(
                         src=parent.node.id,
@@ -80,64 +93,83 @@ class _Walk:
                         ref=uses,
                         boundary=child.repo != parent.node.repo,
                         resolved_sha=child.sha,
+                        # Reusable calls never go into a lock, and same-commit refs need none.
+                        lock_owner=parent.lock if uses.kind == "action" else None,
                     )
                 )
                 # Two moving refs can point at each other, so a node is expanded only once.
-                if child.id not in self.nodes:
-                    self.nodes[child.id] = child
-                    if child_found is not None:
-                        queue.append(_Open(child, child_found, parent.depth + 1))
+                if child.id in self.nodes:
+                    continue
+                self.nodes[child.id] = child
+                if child_found is not None:
+                    # A called workflow is covered by its own repo's lock; an action's
+                    # dependencies by the lock of the file that uses the action.
+                    lock = _at(child) if target.reusable else parent.lock
+                    queue.append(_Open(child, child_found, parent.depth + 1, lock))
 
         # Sorted so two runs on the same commits give the same output.
         edges = sorted(self.edges, key=lambda e: (e.src, e.ref.line, e.dst))
         return Graph(
             nodes=sorted(self.nodes.values(), key=lambda n: n.id),
-            edges=mark_cycles(root.id, edges),
+            edges=mark_cycles(self.root.id, edges),
         )
 
-    def _visit(self, uses: Ref, depth: int) -> tuple[Node, Found | None]:
-        owner, repo, ref = uses.owner, uses.repo, uses.ref
-        if owner is None or repo is None or ref is None:
-            raise ValueError(f"not a remote uses: {uses.raw}")
-        key = (_repo(owner, repo), uses.kind, uses.path or "", ref)
-        if key in self.fetched:
-            return self.fetched[key]
+    def _target(self, uses: Ref, parent: Node) -> _Target | None:
+        reusable = uses.kind.endswith("reusable")
+        if uses.kind in ("action", "reusable"):
+            if uses.owner is None or uses.repo is None or uses.ref is None:
+                raise ValueError(f"not a remote uses: {uses.raw}")
+            return _Target(uses.owner, uses.repo, uses.ref, uses.path, reusable)
+        if uses.kind == "local_action":
+            # "./x" is read from the job's workspace. actions/checkout puts the commit
+            # that triggered the run there by default, which is the root workflow's.
+            where = self.root
+        elif uses.kind in ("local_reusable", "self_action", "self_reusable"):
+            where = parent
+        else:
+            # docker:// is an image, not a repo.
+            return None
+        owner, _, repo = (where.repo or "").partition("/")
+        return _Target(owner, repo, where.sha or "", uses.path, reusable)
 
+    def _visit(self, target: _Target, depth: int) -> tuple[Node, Found | None]:
+        if target in self.fetched:
+            return self.fetched[target]
+
+        repo = _repo(target.owner, target.repo)
         reason = None
         if depth > self.limits.max_depth:
             reason = f"deeper than the depth limit ({self.limits.max_depth})"
-        elif self.per_repo[key[0]] >= self.limits.repo_budget:
-            reason = f"more than {self.limits.repo_budget} files read from {key[0]}"
+        elif self.per_repo[repo] >= self.limits.repo_budget:
+            reason = f"more than {self.limits.repo_budget} files read from {repo}"
         if reason:
-            # Not stored in self.fetched: the same ref may be reached again from a shorter path.
-            kind, path = _before_reading(uses)
-            return self._failed(owner, repo, ref, None, path, kind, "limit", reason), None
+            # Not stored in self.fetched: the same target may be reached again from a shorter path.
+            return _failed(target, None, _before_reading(target), "limit", reason), None
 
-        self.per_repo[key[0]] += 1
-        self.fetched[key] = self._fetch(uses, owner, repo, ref)
-        return self.fetched[key]
+        self.per_repo[repo] += 1
+        self.fetched[target] = self._fetch(target)
+        return self.fetched[target]
 
-    def _fetch(self, uses: Ref, owner: str, repo: str, ref: str) -> tuple[Node, Found | None]:
-        reusable = uses.kind == "reusable"
-        kind, path = _before_reading(uses)
+    def _fetch(self, target: _Target) -> tuple[Node, Found | None]:
+        owner, repo = target.owner, target.repo
+        kind, path = _before_reading(target)
         sha: str | None = None
-
+        found: Found
         try:
-            sha = self.gh.resolve_ref(owner, repo, ref)
-            if reusable:
-                found: Found = parse_workflow(
-                    self.gh.get_file(owner, repo, sha, path), file=node_id(owner, repo, sha, path)
-                )
+            sha = self.gh.resolve_ref(owner, repo, target.ref)
+            if target.reusable:
+                text = self.gh.get_file(owner, repo, sha, path)
+                found = parse_workflow(text, file=node_id(owner, repo, sha, path))
             else:
-                path, text = self.gh.get_action(owner, repo, sha, uses.path)
+                path, text = self.gh.get_action(owner, repo, sha, target.path)
                 action = parse_action(text, file=node_id(owner, repo, sha, path))
                 found, kind = action, _action_kind(action.using)
         except Inaccessible as e:
-            return self._failed(owner, repo, ref, sha, path, kind, "inaccessible", e), None
+            return _failed(target, sha, (kind, path), "inaccessible", e), None
         except ApiError as e:
-            return self._failed(owner, repo, ref, sha, path, kind, "api_error", e), None
+            return _failed(target, sha, (kind, path), "api_error", e), None
         except ParseError as e:
-            return self._failed(owner, repo, ref, sha, path, kind, "parse_error", e), None
+            return _failed(target, sha, (kind, path), "parse_error", e), None
 
         node = Node(
             id=node_id(owner, repo, sha, path),
@@ -148,27 +180,25 @@ class _Walk:
         )
         return node, found
 
-    @staticmethod
-    def _failed(
-        owner: str,
-        repo: str,
-        ref: str,
-        sha: str | None,
-        path: str,
-        kind: NodeKind,
-        status: NodeStatus,
-        error: Exception | str,
-    ) -> Node:
-        # Without a SHA the ref stands in, so the failed node still has a stable id.
-        return Node(
-            id=node_id(owner, repo, sha or ref, path),
-            kind=kind,
-            repo=_repo(owner, repo),
-            sha=sha,
-            path=path,
-            status=status,
-            error=str(error),
-        )
+
+def _failed(
+    target: _Target,
+    sha: str | None,
+    kind_path: tuple[NodeKind, str],
+    status: NodeStatus,
+    error: Exception | str,
+) -> Node:
+    kind, path = kind_path
+    # Without a SHA the ref stands in, so the failed node still has a stable id.
+    return Node(
+        id=node_id(target.owner, target.repo, sha or target.ref, path),
+        kind=kind,
+        repo=_repo(target.owner, target.repo),
+        sha=sha,
+        path=path,
+        status=status,
+        error=str(error),
+    )
 
 
 def mark_cycles(root: str, edges: list[Edge]) -> list[Edge]:
@@ -205,13 +235,17 @@ def _repo(owner: str, repo: str) -> str:
     return f"{owner}/{repo}".lower()
 
 
-def _before_reading(uses: Ref) -> tuple[NodeKind, str]:
-    """Kind and path of the node a `uses:` points to, before its file is read."""
-    if uses.kind == "reusable":
-        return "reusable", uses.path or ""
+def _before_reading(target: _Target) -> tuple[NodeKind, str]:
+    """Kind and path of a target's node, before its file is read."""
+    if target.reusable:
+        return "reusable", target.path or ""
     # The real file may be action.yaml; this name is kept only if it is never read.
-    directory = (uses.path or "").strip("/")
+    directory = (target.path or "").strip("/")
     return "action", f"{directory}/action.yml" if directory else "action.yml"
+
+
+def _at(node: Node) -> str:
+    return f"{node.repo}@{node.sha}"
 
 
 def _action_kind(using: str) -> NodeKind:

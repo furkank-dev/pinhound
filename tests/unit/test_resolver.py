@@ -32,6 +32,8 @@ runs:
   steps:
     - uses: lib/setup@main
 """,
+    # "./local" in lib/flows is read from the workspace, which holds root/app.
+    "root/app/local/action.yml": "runs:\n  using: node20\n  main: index.js\n",
 }
 
 
@@ -58,9 +60,11 @@ def test_graph_of_a_small_chain() -> None:
         (f"lib/flows@{'2' * 40}:.github/workflows/build.yml", "reusable"),
         (f"lib/setup@{'1' * 40}:action.yml", "composite"),
         (f"root/app@{'1' * 40}:.github/workflows/ci.yml", "workflow"),
+        (f"root/app@{'1' * 40}:local/action.yml", "node"),
     ]
     assert [(e.src.split("@")[0], e.dst.split("@")[0], e.boundary) for e in graph.edges] == [
         ("lib/flows", "lib/setup", True),
+        ("lib/flows", "root/app", True),
         ("lib/setup", "lib/setup", False),
         ("root/app", "lib/flows", True),
         ("root/app", "lib/flows", True),
@@ -163,3 +167,18 @@ def test_depth_limit_stops_the_walk() -> None:
     assert limited[0].error == "deeper than the depth limit (3)"
     # Nothing below the limit is fetched.
     assert all(n.repo != "lib/a4" for n in graph.nodes)
+
+
+def test_lock_owner_follows_the_file_that_uses_the_action() -> None:
+    graph = resolve(make_github(), "root", "app", ".github/workflows/ci.yml", "main")
+    owners = {(e.src.split("@")[0], e.ref.raw): e.lock_owner for e in graph.edges}
+    flows = f"lib/flows@{'2' * 40}"
+    assert owners == {
+        # A reusable call is in no lock.
+        ("root/app", "lib/flows/.github/workflows/build.yml@v1"): None,
+        # Inside the called workflow, its own repo's lock counts.
+        ("lib/flows", "lib/setup@main"): flows,
+        ("lib/flows", "./local"): None,
+        # An action's own dependencies go into the same lock as the action.
+        ("lib/setup", "lib/setup@main"): flows,
+    }
