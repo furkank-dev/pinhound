@@ -39,6 +39,11 @@
           "title": "Boundary",
           "type": "boolean"
         },
+        "cycle": {
+          "default": false,
+          "title": "Cycle",
+          "type": "boolean"
+        },
         "dst": {
           "title": "Dst",
           "type": "string"

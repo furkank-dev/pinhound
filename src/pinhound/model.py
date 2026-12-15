@@ -74,6 +74,8 @@ class Edge(_Model):
     boundary: bool
     resolved_sha: str | None = None
     lock_owner: str | None = None
+    # The edge leads back to a node on its own path from the root.
+    cycle: bool = False
 
 
 class Graph(_Model):

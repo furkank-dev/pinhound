@@ -12,7 +12,7 @@ from pinhound.github.calllog import CallLog
 from pinhound.github.client import ApiError, Client, token_from_env
 from pinhound.model import Edge, Graph
 from pinhound.parser.errors import ParseError
-from pinhound.resolver import node_id, resolve
+from pinhound.resolver import Limits, node_id, resolve
 from pinhound.scan import Hit, edge_state, scan_graph
 
 # Same meaning as in ruff and most linters.
@@ -47,7 +47,7 @@ class Result:
     findings: list[Hit]
 
 
-def run(gh: GitHub, targets: list[Target]) -> tuple[list[Result], list[str]]:
+def run(gh: GitHub, targets: list[Target], limits: Limits) -> tuple[list[Result], list[str]]:
     results, errors = [], []
     for t in targets:
         try:
@@ -60,7 +60,7 @@ def run(gh: GitHub, targets: list[Target]) -> tuple[list[Result], list[str]]:
             errors.append(f"{t.owner}/{t.repo}@{t.ref}: no workflow files")
         for path in workflows:
             try:
-                graph = resolve(gh, t.owner, t.repo, path, sha)
+                graph = resolve(gh, t.owner, t.repo, path, sha, limits)
             except (Inaccessible, ApiError, ParseError) as e:
                 errors.append(str(e))
                 continue
@@ -129,6 +129,8 @@ def print_tree(graph: Graph, root: str) -> None:
             )
             label = "pinned" if pinned else f"moving -> {(edge.resolved_sha or '')[:7]}"
             again = " (see above)" if edge.dst in shown else ""
+            if edge.cycle:
+                again += "  [cycle]"
             if nodes[edge.dst].status != "ok":
                 again += f"  [{nodes[edge.dst].status}]"
             print(f"{indent}{'└── ' if last else '├── '}{edge.ref.line}: {uses}  {label}{again}")
@@ -166,6 +168,12 @@ def result_json(r: Result, *, graph: bool) -> dict[str, Any]:
     return out
 
 
+def positive_int(text: str) -> int:
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"expected a whole number above 0, got {text!r}")
+    return int(text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pinhound",
@@ -187,6 +195,13 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--cache-dir", type=Path, help="where to keep the API cache")
     common.add_argument("--no-cache", action="store_true", help="do not read or write the cache")
     common.add_argument("--calls-log", type=Path, help="append every API call to this file")
+    common.add_argument(
+        "--max-depth",
+        type=positive_int,
+        default=Limits.max_depth,
+        metavar="N",
+        help=f"stop following uses: N levels below the workflow (default {Limits.max_depth})",
+    )
 
     sub.add_parser(
         "scan",
@@ -234,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     log = CallLog(args.calls_log)
     cache = Cache() if args.no_cache else Cache(cache_file(args.cache_dir))
     with Client(token_from_env(), log=log) as client:
-        results, errors = run(GitHub(client, cache), args.targets)
+        results, errors = run(GitHub(client, cache), args.targets, Limits(max_depth=args.max_depth))
     cache.close()
 
     if args.format == "json":

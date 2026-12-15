@@ -5,7 +5,7 @@ import httpx
 from pinhound.github.api import GitHub
 from pinhound.github.cache import Cache
 from pinhound.github.client import Client
-from pinhound.resolver import resolve
+from pinhound.resolver import Limits, resolve
 
 SHAS = {"main": "1" * 40, "v1": "2" * 40, "v2": "3" * 40}
 
@@ -123,3 +123,43 @@ def test_a_node_without_a_sha_is_named_by_its_ref() -> None:
     assert (gone.id, gone.sha) == ("gone/away@v1:action.yml", None)
     assert gone.error is not None
     assert "404" in gone.error
+
+
+def test_self_call_is_marked_as_a_cycle() -> None:
+    graph = resolve(make_github(), "root", "app", ".github/workflows/ci.yml", "main")
+    cycles = [(e.src.split("@")[0], e.dst.split("@")[0]) for e in graph.edges if e.cycle]
+    assert cycles == [("lib/setup", "lib/setup")]
+
+
+def chain_github(length: int) -> GitHub:
+    """lib/a0 calls lib/a1, which calls lib/a2, and so on."""
+    files = {
+        "root/app/.github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n      - uses: lib/a0@main\n"
+    }
+    for i in range(length):
+        files[f"lib/a{i}/action.yml"] = (
+            f"runs:\n  using: composite\n  steps:\n    - uses: lib/a{i + 1}@main\n"
+        )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split("/")
+        if parts[4] == "commits":
+            return httpx.Response(200, text=SHAS["main"])
+        text = files.get("/".join(parts[2:4] + parts[5:]))
+        if text is None:
+            return httpx.Response(404)
+        content = base64.b64encode(text.encode()).decode()
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content})
+
+    return GitHub(Client(transport=httpx.MockTransport(handler)), Cache())
+
+
+def test_depth_limit_stops_the_walk() -> None:
+    graph = resolve(
+        chain_github(5), "root", "app", ".github/workflows/ci.yml", "main", Limits(max_depth=3)
+    )
+    limited = [n for n in graph.nodes if n.status == "limit"]
+    assert [n.repo for n in limited] == ["lib/a3"]
+    assert limited[0].error == "deeper than the depth limit (3)"
+    # Nothing below the limit is fetched.
+    assert all(n.repo != "lib/a4" for n in graph.nodes)

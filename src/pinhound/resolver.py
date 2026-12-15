@@ -1,6 +1,6 @@
 """Build the dependency graph of a workflow by walking it breadth first."""
 
-from collections import deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 
 from pinhound.github.api import GitHub, Inaccessible
@@ -16,7 +16,17 @@ def node_id(owner: str, repo: str, sha: str, path: str) -> str:
     return f"{owner.lower()}/{repo.lower()}@{sha}:{path}"
 
 
-def resolve(gh: GitHub, owner: str, repo: str, path: str, ref: str) -> Graph:
+@dataclass(frozen=True)
+class Limits:
+    # The runner stops nesting composite actions at 10, so a deeper chain cannot run anyway.
+    max_depth: int = 10
+    # Files read from one repo, so one repo with many paths cannot use up the rate limit.
+    repo_budget: int = 50
+
+
+def resolve(
+    gh: GitHub, owner: str, repo: str, path: str, ref: str, limits: Limits = Limits()
+) -> Graph:
     """Follow every remote `uses:` from the workflow at owner/repo/path@ref.
 
     A problem with the root workflow is raised. Further down it only marks the
@@ -31,7 +41,7 @@ def resolve(gh: GitHub, owner: str, repo: str, path: str, ref: str) -> Graph:
         path=path,
     )
     found = parse_workflow(gh.get_file(owner, repo, sha, path), file=root.id)
-    return _Walk(gh).run(root, found)
+    return _Walk(gh, limits).run(root, found)
 
 
 @dataclass
@@ -40,24 +50,29 @@ class _Open:
 
     node: Node
     found: Found
+    depth: int
 
 
 class _Walk:
-    def __init__(self, gh: GitHub) -> None:
+    def __init__(self, gh: GitHub, limits: Limits) -> None:
         self.gh = gh
+        self.limits = limits
         self.nodes: dict[str, Node] = {}
         self.edges: list[Edge] = []
+        # The same `uses:` in many files is read once.
+        self.fetched: dict[tuple[str, ...], tuple[Node, Found | None]] = {}
+        self.per_repo: Counter[str] = Counter()
 
     def run(self, root: Node, found: Found) -> Graph:
         self.nodes[root.id] = root
-        queue = deque([_Open(root, found)])
+        queue = deque([_Open(root, found, depth=0)])
         while queue:
             parent = queue.popleft()
             for uses in parent.found.refs:
                 # Local paths and docker images are handled in a later step.
                 if uses.kind not in ("action", "reusable"):
                     continue
-                child, child_found = self._fetch(uses)
+                child, child_found = self._visit(uses, depth=parent.depth + 1)
                 self.edges.append(
                     Edge(
                         src=parent.node.id,
@@ -71,21 +86,40 @@ class _Walk:
                 if child.id not in self.nodes:
                     self.nodes[child.id] = child
                     if child_found is not None:
-                        queue.append(_Open(child, child_found))
+                        queue.append(_Open(child, child_found, parent.depth + 1))
 
         # Sorted so two runs on the same commits give the same output.
+        edges = sorted(self.edges, key=lambda e: (e.src, e.ref.line, e.dst))
         return Graph(
             nodes=sorted(self.nodes.values(), key=lambda n: n.id),
-            edges=sorted(self.edges, key=lambda e: (e.src, e.ref.line, e.dst)),
+            edges=mark_cycles(root.id, edges),
         )
 
-    def _fetch(self, uses: Ref) -> tuple[Node, Found | None]:
+    def _visit(self, uses: Ref, depth: int) -> tuple[Node, Found | None]:
         owner, repo, ref = uses.owner, uses.repo, uses.ref
         if owner is None or repo is None or ref is None:
             raise ValueError(f"not a remote uses: {uses.raw}")
+        key = (_repo(owner, repo), uses.kind, uses.path or "", ref)
+        if key in self.fetched:
+            return self.fetched[key]
+
+        reason = None
+        if depth > self.limits.max_depth:
+            reason = f"deeper than the depth limit ({self.limits.max_depth})"
+        elif self.per_repo[key[0]] >= self.limits.repo_budget:
+            reason = f"more than {self.limits.repo_budget} files read from {key[0]}"
+        if reason:
+            # Not stored in self.fetched: the same ref may be reached again from a shorter path.
+            kind, path = _before_reading(uses)
+            return self._failed(owner, repo, ref, None, path, kind, "limit", reason), None
+
+        self.per_repo[key[0]] += 1
+        self.fetched[key] = self._fetch(uses, owner, repo, ref)
+        return self.fetched[key]
+
+    def _fetch(self, uses: Ref, owner: str, repo: str, ref: str) -> tuple[Node, Found | None]:
         reusable = uses.kind == "reusable"
-        kind: NodeKind = "reusable" if reusable else "action"
-        path = (uses.path or "") if reusable else _action_file(uses.path)
+        kind, path = _before_reading(uses)
         sha: str | None = None
 
         try:
@@ -123,7 +157,7 @@ class _Walk:
         path: str,
         kind: NodeKind,
         status: NodeStatus,
-        error: Exception,
+        error: Exception | str,
     ) -> Node:
         # Without a SHA the ref stands in, so the failed node still has a stable id.
         return Node(
@@ -137,13 +171,47 @@ class _Walk:
         )
 
 
+def mark_cycles(root: str, edges: list[Edge]) -> list[Edge]:
+    """Set `cycle` on every edge that leads back to a node on its own path."""
+    children: dict[str, list[int]] = defaultdict(list)
+    for i, edge in enumerate(edges):
+        children[edge.src].append(i)
+
+    back: set[int] = set()
+    on_path: set[str] = set()
+    done: set[str] = set()
+    # Depth first with an explicit stack: on_path is exactly the nodes on the stack.
+    stack = [(root, iter(children[root]))]
+    on_path.add(root)
+    while stack:
+        node, rest = stack[-1]
+        step = next(rest, None)
+        if step is None:
+            stack.pop()
+            on_path.discard(node)
+            done.add(node)
+            continue
+        dst = edges[step].dst
+        if dst in on_path:
+            back.add(step)
+        elif dst not in done:
+            on_path.add(dst)
+            stack.append((dst, iter(children[dst])))
+
+    return [e.model_copy(update={"cycle": True}) if i in back else e for i, e in enumerate(edges)]
+
+
 def _repo(owner: str, repo: str) -> str:
     return f"{owner}/{repo}".lower()
 
 
-def _action_file(directory: str | None) -> str:
-    # Only used to name a node when the real file (action.yml or .yaml) was never read.
-    return f"{directory.strip('/')}/action.yml" if directory else "action.yml"
+def _before_reading(uses: Ref) -> tuple[NodeKind, str]:
+    """Kind and path of the node a `uses:` points to, before its file is read."""
+    if uses.kind == "reusable":
+        return "reusable", uses.path or ""
+    # The real file may be action.yaml; this name is kept only if it is never read.
+    directory = (uses.path or "").strip("/")
+    return "action", f"{directory}/action.yml" if directory else "action.yml"
 
 
 def _action_kind(using: str) -> NodeKind:
