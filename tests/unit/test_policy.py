@@ -1,5 +1,5 @@
-from pinhound.model import Edge, ImageRef, Node, Ref
-from pinhound.policy import judge
+from pinhound.model import Edge, Graph, ImageRef, Node, Ref
+from pinhound.policy import chains, judge, worst
 from pinhound.rules import CODES, RULES
 
 ROOT = "root/app@" + "1" * 40 + ":.github/workflows/ci.yml"
@@ -8,9 +8,9 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 
 
-def ref(raw: str, kind: str = "action", ref_type: str = "symbolic") -> Ref:
+def ref(raw: str, kind: str = "action", ref_type: str = "symbolic", line: int = 5) -> Ref:
     return Ref.model_validate(
-        {"raw": raw, "kind": kind, "ref_type": ref_type, "file": ROOT, "line": 5}
+        {"raw": raw, "kind": kind, "ref_type": ref_type, "file": ROOT, "line": line}
     )
 
 
@@ -117,3 +117,66 @@ def test_locked_commit_that_cannot_be_read() -> None:
 def test_lock_wins_over_short_sha() -> None:
     e = edge("x/y@abc1234", ref_type="short_sha", coverage="covered", locked_sha=SHA_A)
     assert code(e) == "G2"
+
+
+def test_worst_verdict() -> None:
+    assert worst(["safe", "unknown", "exposed"]) == "exposed"
+    assert worst(["safe", "unknown"]) == "unknown"
+    assert worst([]) == "safe"
+
+
+def link(src: str, dst: str, *, pinned: bool = False, cycle: bool = False, line: int = 5) -> Edge:
+    """A pinned edge is G1; a moving one is A1, since the root's lock owns it and has no lock."""
+    raw, ref_type = ("x/y@" + SHA_A, "sha40") if pinned else ("x/y@v1", "symbolic")
+    return Edge(
+        src=src,
+        dst=dst,
+        ref=ref(raw, ref_type=ref_type, line=line),
+        boundary=True,
+        lock_owner=ROOT.partition(":")[0],
+        coverage=None if pinned else "no_lock",
+        cycle=cycle,
+    )
+
+
+def graph(*edges: Edge, failed: str = "") -> Graph:
+    ids = sorted({ROOT} | {e.dst for e in edges})
+    status = {i: "inaccessible" if i == failed else "ok" for i in ids}
+    return Graph(
+        nodes=[Node.model_validate({"id": i, "kind": "action", "status": status[i]}) for i in ids],
+        edges=list(edges),
+    )
+
+
+def test_chain_takes_its_worst_edge_and_the_first_one_is_weakest() -> None:
+    g = graph(link(ROOT, "a", pinned=True), link("a", "b", line=7), link("b", "c", line=9))
+    (chain,) = chains(g, ROOT)
+    assert chain.verdict == "exposed"
+    assert chain.weakest == "a:7"
+    assert chain.path == [ROOT + ":5", "a:7", "b:9"]
+
+
+def test_exposed_beats_unknown_below_it() -> None:
+    (chain,) = chains(graph(link(ROOT, "a"), link("a", "b", pinned=True), failed="b"), ROOT)
+    assert chain.verdict == "exposed"
+    assert chain.weakest == ROOT + ":5"
+
+
+def test_unknown_chain() -> None:
+    (chain,) = chains(graph(link(ROOT, "a", pinned=True), failed="a"), ROOT)
+    assert chain.verdict == "unknown"
+
+
+def test_safe_chain_points_at_its_first_edge() -> None:
+    (chain,) = chains(graph(link(ROOT, "a", pinned=True), link("a", "b", pinned=True)), ROOT)
+    assert (chain.verdict, chain.weakest) == ("safe", ROOT + ":5")
+
+
+def test_each_leaf_is_its_own_chain() -> None:
+    g = graph(link(ROOT, "a", pinned=True), link("a", "b"), link("a", "c", pinned=True))
+    assert sorted(c.verdict for c in chains(g, ROOT)) == ["exposed", "safe"]
+
+
+def test_cycle_ends_the_chain() -> None:
+    g = graph(link(ROOT, "a", pinned=True), link("a", ROOT, pinned=True, cycle=True))
+    assert len(chains(g, ROOT)) == 1
