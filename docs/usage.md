@@ -29,8 +29,8 @@ Without `@ref` the default branch is used. You can pass more than one target.
 
 ```console
 $ pinhound scan furkank-dev/ag-rt-t-caller
-furkank-dev/ag-rt-t-caller@HEAD (c103952) .github/workflows/ci.yml
-  exposed[A5]  furkank-dev/ag-rt-t-d/.github/workflows/d.yml@main
+furkank-dev/ag-rt-t-caller@HEAD (c103952) .github/workflows/ci.yml: exposed
+  exposed[A5]  furkank-dev/ag-rt-t-d/.github/workflows/d.yml@main  (weakest link of 1 chain)
     --> furkank-dev/ag-rt-t-b@095157a:.github/workflows/b.yml:6
     = a reusable workflow call is never locked, only a full SHA pins it
     via furkank-dev/ag-rt-t-caller@c103952:.github/workflows/ci.yml:5 (pinned)
@@ -40,6 +40,7 @@ furkank-dev/ag-rt-t-caller@HEAD (c103952) .github/workflows/ci.yml
     via furkank-dev/ag-rt-t-b@095157a:.github/workflows/b.yml:6 (moving)
     via furkank-dev/ag-rt-t-caller@c103952:.github/workflows/ci.yml:5 (pinned)
 
+furkank-dev/ag-rt-t-caller@HEAD: exposed
 1 workflow, 2 exposed (2 in called repos), 0 unknown, 0 locked (11 requests, 0 from cache)
 ```
 
@@ -81,6 +82,12 @@ Warnings come after the reason:
 - `W4`: the lock pins another commit than the ref points to today. The runner uses the locked one.
 - `W5`: the edge closes a cycle, so it is followed once.
 - `W6`: the commit the lock pins cannot be read. The run may fail to start.
+
+Each workflow and each repo also gets a verdict, shown after its name. A chain is one path from the workflow down to a leaf of the graph, and it is as bad as its worst edge: `exposed` beats `unknown`, which beats `safe`. A workflow is as bad as its worst chain, a repo as bad as its worst workflow.
+
+The weakest link of a chain is its first edge with that worst verdict. Everything below it hangs on it, so that is where fixing starts. Findings that are the weakest link of some chain say so after the `uses:` value. Fixing it does not make the chain safe by itself: in the example above, once `d.yml@main` is pinned, `ag-rt-inner@main` below it becomes the weakest link.
+
+With `--format json`, each result has its `verdict` and every chain with its `path`, `verdict` and `weakest` edge, written as `owner/repo@sha:path:line`. `targets` maps each scanned repo to its verdict.
 
 What gets followed:
 

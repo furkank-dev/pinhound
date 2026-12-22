@@ -94,7 +94,8 @@ def test_scan_without_locks_reports_the_hidden_ref(capsys: pytest.CaptureFixture
         cassette="scan-ag-rt-caller-ignore-locks.yaml",
     )
     assert code == 1
-    assert "exposed[A4]  furkank-dev/ag-rt-inner@main" in out
+    assert "exposed[A4]  furkank-dev/ag-rt-inner@main  (weakest link of 1 chain)" in out
+    assert "furkank-dev/ag-rt-caller@HEAD: exposed\n" in out
     assert "--> furkank-dev/ag-rt-callee@a01c0df:.github/workflows/reusable.yml:14" in out
     assert "= W2: lock not used, only the SHA counts" in out
     assert "1 workflow, 1 exposed (1 in called repos), 0 unknown" in out
@@ -105,6 +106,10 @@ def test_scan_json(capsys: pytest.CaptureFixture[str]) -> None:
     (result,) = json.loads(out)["results"]
     assert result["workflow"] == ".github/workflows/ci.yml"
     assert result["findings"] == []
+    assert result["verdict"] == "safe"
+    (chain,) = result["chains"]
+    assert chain["path"][-1].endswith("reusable.yml:14")
+    assert json.loads(out)["targets"] == {"furkank-dev/ag-rt-caller@HEAD": "safe"}
 
 
 def test_graph_tree(capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,8 +11,9 @@ from pinhound.github.api import GitHub, Inaccessible
 from pinhound.github.cache import Cache, default_path
 from pinhound.github.calllog import CallLog
 from pinhound.github.client import ApiError, Client, token_from_env
-from pinhound.model import Edge, Graph, Node
+from pinhound.model import ChainVerdict, Edge, Graph, Node, Verdict
 from pinhound.parser.errors import ParseError
+from pinhound.policy import chains, edge_id, worst
 from pinhound.resolver import Limits, node_id, resolve
 from pinhound.rules import WARNINGS
 from pinhound.scan import Hit, edge_state, scan_graph
@@ -46,6 +48,11 @@ class Result:
     workflow: str
     graph: Graph
     findings: list[Hit]
+    chains: list[ChainVerdict]
+
+    @property
+    def verdict(self) -> Verdict:
+        return worst(c.verdict for c in self.chains)
 
 
 def run(
@@ -68,7 +75,9 @@ def run(
                 errors.append(str(e))
                 continue
             root = node_id(t.owner, t.repo, sha, path)
-            results.append(Result(t, sha, path, graph, scan_graph(graph, root)))
+            results.append(
+                Result(t, sha, path, graph, scan_graph(graph, root), chains(graph, root))
+            )
     return results, errors
 
 
@@ -88,10 +97,14 @@ def plural(n: int, word: str) -> str:
 
 def print_scan(results: list[Result], log: CallLog) -> None:
     for r in results:
-        print(f"{r.target.owner}/{r.target.repo}@{r.target.ref} ({r.sha[:7]}) {r.workflow}")
+        print(f"{name(r.target)} ({r.sha[:7]}) {r.workflow}: {r.verdict}")
+        # A finding that is the first bad edge of a chain is where fixing starts.
+        weakest = Counter(c.weakest for c in r.chains if c.verdict != "safe")
         for f in r.findings:
             j = f.judgement
-            print(f"  {j.verdict}[{j.code}]  {f.edge.raw}")
+            n = weakest[edge_id(f.edge)]
+            start = f"  (weakest link of {plural(n, 'chain')})" if n else ""
+            print(f"  {j.verdict}[{j.code}]  {f.edge.raw}{start}")
             print(f"    --> {where(f.edge)}")
             if f.reason:
                 print(f"    = {f.reason}")
@@ -103,6 +116,8 @@ def print_scan(results: list[Result], log: CallLog) -> None:
             print("  no findings")
         print()
 
+    for target, verdict in target_verdicts(results).items():
+        print(f"{target}: {verdict}")
     findings = [f for r in results for f in r.findings]
     exposed = sum(f.judgement.verdict == "exposed" for f in findings)
     hidden = sum(f.blind_spot for f in findings)
@@ -115,6 +130,18 @@ def print_scan(results: list[Result], log: CallLog) -> None:
         + f", {locked} locked"
         + f" ({len(log.lines) - cached} requests, {cached} from cache)"
     )
+
+
+def name(t: Target) -> str:
+    return f"{t.owner}/{t.repo}@{t.ref}"
+
+
+def target_verdicts(results: list[Result]) -> dict[str, Verdict]:
+    """A repo is as bad as its worst workflow."""
+    found: dict[str, list[Verdict]] = {}
+    for r in results:
+        found.setdefault(name(r.target), []).append(r.verdict)
+    return {t: worst(v) for t, v in found.items()}
 
 
 def tree_line(edge: Edge, node: Node) -> str:
@@ -192,7 +219,9 @@ def result_json(r: Result, *, graph: bool) -> dict[str, Any]:
     if graph:
         out["graph"] = r.graph.model_dump(mode="json")
     else:
+        out["verdict"] = r.verdict
         out["findings"] = [finding_json(f) for f in r.findings]
+        out["chains"] = [c.model_dump(mode="json") for c in r.chains]
     return out
 
 
@@ -294,6 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         doc = {
             "version": __version__,
             "results": [result_json(r, graph=args.command == "graph") for r in results],
+            **({"targets": target_verdicts(results)} if args.command == "scan" else {}),
             "errors": errors,
         }
         print(json.dumps(doc, indent=2))
