@@ -83,8 +83,8 @@ def run_cli(
 def test_scan_counts_the_locked_ref(capsys: pytest.CaptureFixture[str]) -> None:
     code, out = run_cli(["scan", "furkank-dev/ag-rt-caller"], capsys)
     assert code == 0
-    assert "no unpinned refs" in out
-    assert "1 workflow, 0 unpinned, 0 hidden-unpinned, 0 unknown, 1 locked" in out
+    assert "no findings" in out
+    assert "1 workflow, 0 exposed (0 in called repos), 0 unknown, 1 locked" in out
 
 
 def test_scan_without_locks_reports_the_hidden_ref(capsys: pytest.CaptureFixture[str]) -> None:
@@ -94,9 +94,10 @@ def test_scan_without_locks_reports_the_hidden_ref(capsys: pytest.CaptureFixture
         cassette="scan-ag-rt-caller-ignore-locks.yaml",
     )
     assert code == 1
-    assert "hidden-unpinned  furkank-dev/ag-rt-inner@main" in out
+    assert "exposed[A4]  furkank-dev/ag-rt-inner@main" in out
     assert "--> furkank-dev/ag-rt-callee@a01c0df:.github/workflows/reusable.yml:14" in out
-    assert "1 workflow, 0 unpinned, 1 hidden-unpinned" in out
+    assert "= W2: lock not used, only the SHA counts" in out
+    assert "1 workflow, 1 exposed (1 in called repos), 0 unknown" in out
 
 
 def test_scan_json(capsys: pytest.CaptureFixture[str]) -> None:

@@ -30,20 +30,20 @@ Without `@ref` the default branch is used. You can pass more than one target.
 ```console
 $ pinhound scan furkank-dev/ag-rt-t-caller
 furkank-dev/ag-rt-t-caller@HEAD (c103952) .github/workflows/ci.yml
-  hidden-unpinned  furkank-dev/ag-rt-t-d/.github/workflows/d.yml@main
+  exposed[A5]  furkank-dev/ag-rt-t-d/.github/workflows/d.yml@main
     --> furkank-dev/ag-rt-t-b@095157a:.github/workflows/b.yml:6
     = a reusable workflow call is never locked, only a full SHA pins it
     via furkank-dev/ag-rt-t-caller@c103952:.github/workflows/ci.yml:5 (pinned)
-  hidden-unpinned  furkank-dev/ag-rt-inner@main
+  exposed[A4]  furkank-dev/ag-rt-inner@main
     --> furkank-dev/ag-rt-t-d@a2cd588:.github/workflows/d.yml:9
     = furkank-dev/ag-rt-t-d@a2cd588 has no actions.lock
     via furkank-dev/ag-rt-t-b@095157a:.github/workflows/b.yml:6 (moving)
     via furkank-dev/ag-rt-t-caller@c103952:.github/workflows/ci.yml:5 (pinned)
 
-1 workflow, 0 unpinned, 2 hidden-unpinned, 0 unknown, 0 locked (11 requests, 0 from cache)
+1 workflow, 2 exposed (2 in called repos), 0 unknown, 0 locked (11 requests, 0 from cache)
 ```
 
-Each finding shows the `uses:` value, the file and line where it is written (`-->`), why no lock covers it (`=`), and how your workflow got there (`via`, nearest call first). Locations look like `owner/repo@sha:path:line`.
+Each finding starts with its verdict and a reason code, then shows the `uses:` value, the file and line where it is written (`-->`), why it got that code (`=`, plus any warnings), and how your workflow got there (`via`, nearest call first). Locations look like `owner/repo@sha:path:line`.
 
 A ref is pinned when it is a full 40 character SHA, or when the lockfile that is in charge of it records it. Which lockfile that is depends on where the ref is written:
 
@@ -53,11 +53,34 @@ A ref is pinned when it is a full 40 character SHA, or when the lockfile that is
 
 When a lockfile covers an action, pinhound follows the action at the locked commit, since that is the one the runner checks out. A lockfile that cannot be read (an unknown format version, an unknown field) is not used at all, and the ref is judged by its SHA alone. The same happens everywhere with `--ignore-locks`.
 
-There are three rules:
+Every edge of the graph gets one of three verdicts: `safe`, `exposed` or `unknown`. Only `exposed` and `unknown` edges are printed. The rules are checked from top to bottom and the first one that matches gives the code:
 
-- `unpinned`: a ref in your own workflow is not pinned. Tags, branches and short SHAs all count, since any of them can be moved to point at other code. A container image counts when it has no `@sha256:` digest; images never go into a lockfile.
-- `hidden-unpinned`: the same thing, but inside a workflow or action you call. You can't see it in your own files, and pinning your call to a SHA does not stop it from moving.
-- `unknown`: pinhound could not check what is behind a ref. The line after `=` says why: the repo or file is gone or private, the API kept failing, the file is not valid YAML, a limit was hit (see `--max-depth`), or an image name comes from an expression. The rest of the graph is still checked.
+| Code | Verdict | When |
+|---|---|---|
+| B1 | unknown | the repo, commit or file can't be read (gone, private, or a `./` action missing from the workspace) |
+| B2 | unknown | the GitHub API kept failing |
+| B3 | unknown | the file is not valid YAML or not a workflow or action |
+| B4 | unknown | an image name comes from an expression, so it is only known when the job runs |
+| B5 | unknown | a limit was hit (see `--max-depth`) |
+| G1 | safe | a full 40 character SHA, or a `./` or `$/` path read from an already fixed commit |
+| G2 | safe | the lockfile in charge of the ref records it |
+| G3 | safe | an image pinned with `@sha256:` |
+| A3 | exposed | an image pulled by tag. Images never go into a lockfile |
+| A2 | exposed | a short SHA. A branch or tag with the same name can shadow it |
+| A4 | exposed | a moving ref inside a repo you call, and that repo has no lockfile at the called commit |
+| A5 | exposed | a moving ref inside a repo you call, and that repo's lockfile does not cover it |
+| A1 | exposed | a moving ref in your own workflow (or an action it uses) that your lockfile does not cover |
+
+A4 and A5 are the ones you can't see in your own files: pinning your call to a SHA does not stop them from moving. The summary line counts them as "in called repos".
+
+An unknown edge stops pinhound from looking behind it, but the rest of the graph is still checked. A pinned ref to a repo that is gone is still `unknown`, since nobody can say what it runs.
+
+Warnings come after the reason:
+
+- `W2`: the lockfile was not used (unreadable, or `--ignore-locks`), so only the SHA counts.
+- `W4`: the lock pins another commit than the ref points to today. The runner uses the locked one.
+- `W5`: the edge closes a cycle, so it is followed once.
+- `W6`: the commit the lock pins cannot be read. The run may fail to start.
 
 What gets followed:
 
@@ -123,7 +146,7 @@ A fine-grained token with "Public repositories (read-only)" access is enough. Th
 File contents at a commit never change, so they are kept forever. So is the fact that a commit has no lockfile. A branch or tag lookup is kept for an hour. Running the same scan twice in a row sends no requests the second time:
 
 ```
-1 workflow, 0 unpinned, 0 hidden-unpinned, 0 unknown, 1 locked (0 requests, 8 from cache)
+1 workflow, 0 exposed (0 in called repos), 0 unknown, 1 locked (0 requests, 8 from cache)
 ```
 
 ```console
@@ -141,7 +164,7 @@ Same as ruff and most linters:
 | Code | Meaning |
 |---|---|
 | 0 | nothing found (`graph` always returns 0 unless something failed) |
-| 1 | `scan` found at least one unpinned or unknown ref |
+| 1 | `scan` found at least one exposed or unknown ref |
 | 2 | bad arguments, or a repo, ref or file could not be read |
 
 ## Development

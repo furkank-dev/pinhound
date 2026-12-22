@@ -1,17 +1,14 @@
-"""Find refs in a resolved graph that are moving or could not be checked."""
+"""Find edges in a resolved graph that are exposed or could not be checked."""
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Literal
 
-from pinhound.model import Edge, Graph
+from pinhound.model import Edge, Graph, Node
+from pinhound.policy import Judgement, judge
+from pinhound.rules import SAME_COMMIT
 
-Rule = Literal["unpinned", "hidden-unpinned", "unknown"]
 State = Literal["pinned", "locked", "moving", "unknown"]
-
-# These are read from a commit that is already fixed: the file's own, or for
-# "./x" the one checked out into the workspace.
-SAME_COMMIT = {"local_action", "local_reusable", "self_action", "self_reusable"}
 
 
 def edge_state(edge: Edge) -> State:
@@ -31,12 +28,17 @@ def edge_state(edge: Edge) -> State:
 
 @dataclass(frozen=True)
 class Hit:
-    rule: Rule
+    judgement: Judgement
     edge: Edge
     # Edges from the root down to the file that holds the ref.
     via: list[Edge]
     # Why the target could not be read, or what the lock said about the ref.
     reason: str | None = None
+
+    @property
+    def blind_spot(self) -> bool:
+        """Exposed inside a called repo, where pinning your own call does not help."""
+        return self.judgement.code in ("A4", "A5")
 
 
 def scan_graph(graph: Graph, root: str) -> list[Hit]:
@@ -66,17 +68,23 @@ def scan_graph(graph: Graph, root: str) -> list[Hit]:
             node = reached_by[node].src
         via.reverse()
 
-        state = edge_state(edge)
-        if state == "moving":
-            rule: Rule = "unpinned" if edge.src == root else "hidden-unpinned"
-            hits.append(Hit(rule, edge, via, lock_reason(edge)))
-        elif state == "unknown":
-            hits.append(Hit("unknown", edge, via, "the image name is only known when the job runs"))
         target = status[edge.dst]
-        # Each failed node is reported once, on the edge that reached it first.
-        if target.status != "ok" and reached_by.get(edge.dst) == edge:
-            hits.append(Hit("unknown", edge, via, target.error))
+        judgement = judge(edge, target, root)
+        if judgement.verdict != "safe":
+            hits.append(Hit(judgement, edge, via, reason(judgement.code, edge, target)))
     return hits
+
+
+def reason(code: str, edge: Edge, target: Node) -> str | None:
+    if code == "B4":
+        return "the image name is only known when the job runs"
+    if code.startswith("B"):
+        return target.error
+    if code == "A2":
+        return "a short SHA can be shadowed by a branch or tag with the same name"
+    if code == "A3":
+        return "an image tag can be pushed again, only a digest pins it"
+    return lock_reason(edge)
 
 
 def lock_reason(edge: Edge) -> str | None:

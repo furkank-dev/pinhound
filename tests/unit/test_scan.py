@@ -11,7 +11,8 @@ def ref(raw: str, kind: str = "action", ref_type: str = "symbolic", line: int = 
 
 
 def node(id: str, status: str = "ok") -> Node:
-    return Node.model_validate({"id": id, "kind": "action", "status": status})
+    error = None if status == "ok" else "repo is gone"
+    return Node.model_validate({"id": id, "kind": "action", "status": status, "error": error})
 
 
 def test_same_commit_refs_count_as_pinned() -> None:
@@ -20,7 +21,7 @@ def test_same_commit_refs_count_as_pinned() -> None:
         assert edge_state(edge) == "pinned"
 
 
-def test_failed_node_is_reported_once() -> None:
+def test_each_edge_to_a_failed_node_is_unknown() -> None:
     gone = "gone/away@v1:action.yml"
     graph = Graph(
         nodes=[node(ROOT), node(gone, status="inaccessible")],
@@ -30,10 +31,9 @@ def test_failed_node_is_reported_once() -> None:
         ],
     )
     hits = scan_graph(graph, ROOT)
-    assert [(h.rule, h.edge.line) for h in hits] == [
-        ("unpinned", 5),
-        ("unknown", 5),
-        ("unpinned", 9),
+    assert [(h.judgement.code, h.edge.line, h.reason) for h in hits] == [
+        ("B1", 5, "repo is gone"),
+        ("B1", 9, "repo is gone"),
     ]
 
 

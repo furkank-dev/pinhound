@@ -13,6 +13,7 @@ from pinhound.github.client import ApiError, Client, token_from_env
 from pinhound.model import Edge, Graph, Node
 from pinhound.parser.errors import ParseError
 from pinhound.resolver import Limits, node_id, resolve
+from pinhound.rules import WARNINGS
 from pinhound.scan import Hit, edge_state, scan_graph
 
 # Same meaning as in ruff and most linters.
@@ -89,25 +90,28 @@ def print_scan(results: list[Result], log: CallLog) -> None:
     for r in results:
         print(f"{r.target.owner}/{r.target.repo}@{r.target.ref} ({r.sha[:7]}) {r.workflow}")
         for f in r.findings:
-            print(f"  {f.rule:16} {f.edge.raw}")
+            j = f.judgement
+            print(f"  {j.verdict}[{j.code}]  {f.edge.raw}")
             print(f"    --> {where(f.edge)}")
             if f.reason:
                 print(f"    = {f.reason}")
+            for w in j.warnings:
+                print(f"    = {w}: {WARNINGS[w]}")
             for step in reversed(f.via):
                 print(f"    via {where(step)} ({edge_state(step)})")
         if not r.findings:
-            print("  no unpinned refs")
+            print("  no findings")
         print()
 
-    counts = {rule: 0 for rule in ("unpinned", "hidden-unpinned", "unknown")}
-    for r in results:
-        for f in r.findings:
-            counts[f.rule] += 1
+    findings = [f for r in results for f in r.findings]
+    exposed = sum(f.judgement.verdict == "exposed" for f in findings)
+    hidden = sum(f.blind_spot for f in findings)
+    unknown = sum(f.judgement.verdict == "unknown" for f in findings)
     locked = sum(e.coverage == "covered" for r in results for e in r.graph.edges)
     cached = sum(line.split()[3] == "cache" for line in log.lines)
     print(
         f"{plural(len(results), 'workflow')}, "
-        + ", ".join(f"{n} {rule}" for rule, n in counts.items())
+        + f"{exposed} exposed ({hidden} in called repos), {unknown} unknown"
         + f", {locked} locked"
         + f" ({len(log.lines) - cached} requests, {cached} from cache)"
     )
@@ -163,7 +167,9 @@ def print_tree(graph: Graph, root: str) -> None:
 
 def finding_json(f: Hit) -> dict[str, Any]:
     out = {
-        "rule": f.rule,
+        "verdict": f.judgement.verdict,
+        "code": f.judgement.code,
+        "warnings": list(f.judgement.warnings),
         "uses": f.edge.raw,
         "ref_type": f.edge.ref.ref_type if f.edge.ref else "image",
         "location": f"{f.edge.src}:{f.edge.line}",
